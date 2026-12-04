@@ -37,6 +37,11 @@ This hotfix migrates 100% of icons to bundled **`lucide-react`** inline SVGs, ce
 - **Accessible `<label>` Wrapper**: Replaces overlay hacks with a native `<label>` containing an `sr-only` input.
 - **Zero Leaked Browser Controls**: Eliminates the native browser `"No file chosen"` button from ever rendering across the styled dropzone.
 
+### 🔌 4. Live ShellGuard API Parity & MV3 CORS Resilience
+- **Scoped MV3 Origin Stripping (`declarativeNetRequestWithHostAccess`)**: Registers a session-scoped DNR rule (`tabIds: [-1]`, `resourceTypes: ['xmlhttprequest']`) targeting only the configured ShellGuard server's `/api/` prefix to strip `Origin: chrome-extension://<id>`. Eliminates production HTTP 500 CORS rejections against existing self-hosted ShellGuard servers with zero impact on browser tabs.
+- **Real Server Envelope Parity (`POST /api/auth/token`)**: Aligned `AuthTokenResponseSchema` and `authService.ts` with the live server's nested `data.user` payload, added `lb-` agent key routing (`type: 'agent'`, omitting `uuid`), and persisted the volatile Bearer token in `chrome.storage.session` (zeroized on lock via `destroySessionVault()`).
+- **Identity JSON & Tailscale MagicDNS Parity**: `LoginGateway.tsx` now reads `token || key || secret || identityKey` and `uuid || id` from uploaded or pasted ShellGuard identity `.json` files, matching Web `LoginView.tsx` 1:1. Added `*.ts.net` MagicDNS recognition to `transport.ts` and structured JSON `ApiError` parsing in `apiClient.ts`.
+
 ---
 
 ## 🛣️ What's Next: Cascaded Stage 03 Runway

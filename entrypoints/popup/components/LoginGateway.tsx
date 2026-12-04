@@ -26,6 +26,8 @@ export function LoginGateway({ onSuccess }: LoginGatewayProps) {
   const [port, setPort] = useState(() => localStorage.getItem('sg_port') || '8080');
   const [mode, setMode] = useState<'upload' | 'paste'>('upload');
   const [rawKey, setRawKey] = useState('');
+  const [identityUuid, setIdentityUuid] = useState('');
+  const [selectedFileName, setSelectedFileName] = useState<string | null>(null);
   const [isLan, setIsLan] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(false);
@@ -58,11 +60,17 @@ export function LoginGateway({ onSuccess }: LoginGatewayProps) {
       reader.onload = (event) => {
         try {
           const content = event.target?.result as string;
-          const json = JSON.parse(content);
-          if (json.key) {
-            setRawKey(json.key);
+          const json = JSON.parse(content) as Record<string, unknown>;
+          const extractedKey = json.token || json.key || json.secret || json.identityKey;
+          const extractedUuid = json.uuid || json.id;
+
+          if (typeof extractedKey === 'string' && extractedKey.trim()) {
+            setRawKey(extractedKey);
+            setIdentityUuid(typeof extractedUuid === 'string' ? extractedUuid : '');
+            setSelectedFileName(file.name);
+            setError(null);
           } else {
-            setError('Invalid identity file structure.');
+            setError('Identity file missing access key (token).');
           }
         } catch {
           setError('Failed to parse identity file.');
@@ -79,20 +87,45 @@ export function LoginGateway({ onSuccess }: LoginGatewayProps) {
     setIsLoading(true);
 
     try {
-      if (!rawKey) {
+      let keyToSubmit = rawKey.trim();
+      let uuidToSubmit = identityUuid.trim() || undefined;
+
+      // Support pasting the full identity JSON payload into Paste mode
+      if (keyToSubmit.startsWith('{') && keyToSubmit.endsWith('}')) {
+        try {
+          const parsed = JSON.parse(keyToSubmit) as Record<string, unknown>;
+          const parsedKey = parsed.token || parsed.key || parsed.secret || parsed.identityKey;
+          const parsedUuid = parsed.uuid || parsed.id;
+          if (typeof parsedKey === 'string' && parsedKey.trim()) {
+            keyToSubmit = parsedKey.trim();
+          }
+          if (typeof parsedUuid === 'string' && parsedUuid.trim()) {
+            uuidToSubmit = parsedUuid.trim();
+          }
+        } catch {
+          // Proceed with raw string if not valid JSON
+        }
+      }
+
+      if (!keyToSubmit) {
         throw new Error('No identity key provided.');
       }
 
-      // TODO(uncertainty): In real scenarios, the identity file might contain a user UUID as well.
-      // We pass undefined for uuid now and let the server match solely on keyHash or we would extract it from the file.
-      await login(protocol, host, port, rawKey);
+      await login(protocol, host, port, keyToSubmit, uuidToSubmit);
       setRawKey(''); // Clear rawKey from memory on success
+      setIdentityUuid('');
+      setSelectedFileName(null);
       onSuccess();
     } catch (err: unknown) {
       if (allowSelfSigned && protocol.startsWith('https') && err instanceof TypeError && err.message.toLowerCase().includes('failed to fetch')) {
         setError('Connection failed. If using a self-signed certificate, approve it in your browser.');
-        const normalizedPort = port ? `:${port}` : '';
-        const url = `https://${host.split('/')[0]}${normalizedPort}/api/health`;
+        const cleanHost = host.trim().replace(/^https?:\/\//i, '').replace(/\/+$/, '');
+        const slashIndex = cleanHost.indexOf('/');
+        const domainPart = slashIndex !== -1 ? cleanHost.substring(0, slashIndex) : cleanHost;
+        const pathPart = slashIndex !== -1 ? cleanHost.substring(slashIndex) : '';
+        const cleanPort = port.trim().replace(/^:/, '');
+        const normalizedPort = cleanPort && !/:\d+$/.test(domainPart) ? `:${cleanPort}` : '';
+        const url = `https://${domainPart}${normalizedPort}${pathPart}/api/health`;
         setCertApprovalUrl(url);
       } else if (err instanceof Error) {
         setError(err.message);
@@ -192,7 +225,10 @@ export function LoginGateway({ onSuccess }: LoginGatewayProps) {
         <div className="grid grid-cols-2 p-1 bg-[#0F1419] border border-[#3D484E] rounded-xl gap-1">
           <button
             type="button"
-            onClick={() => setMode('upload')}
+            onClick={() => {
+              setMode('upload');
+              setError(null);
+            }}
             className={`flex items-center justify-center gap-2 py-2 px-3 rounded-lg font-sans text-[0.875rem] font-semibold tracking-wide shadow-md active:scale-[0.98] transition-all ${mode === 'upload' ? 'bg-[#E4048A] text-white' : 'text-[#879298] hover:text-[#DEE3EA] hover:bg-[#172126]'}`}
           >
             <Upload className="w-4 h-4" />
@@ -200,7 +236,10 @@ export function LoginGateway({ onSuccess }: LoginGatewayProps) {
           </button>
           <button
             type="button"
-            onClick={() => setMode('paste')}
+            onClick={() => {
+              setMode('paste');
+              setError(null);
+            }}
             className={`flex items-center justify-center gap-2 py-2 px-3 rounded-lg font-sans text-[0.875rem] font-medium tracking-wide active:scale-[0.98] transition-all ${mode === 'paste' ? 'bg-[#E4048A] text-white' : 'text-[#879298] hover:text-[#DEE3EA] hover:bg-[#172126]'}`}
           >
             <KeyRound className="w-4 h-4" />
@@ -229,7 +268,11 @@ export function LoginGateway({ onSuccess }: LoginGatewayProps) {
                   <UploadCloud className="w-6 h-6" />
                 </div>
                 <p className="font-sans text-[0.875rem] font-semibold text-[#DEE3EA] text-center group-hover:text-white transition-colors">
-                  {rawKey ? 'Identity selected. Click to change.' : 'Click to upload your identity file'}
+                  {selectedFileName
+                    ? `${selectedFileName} selected. Click to change.`
+                    : rawKey
+                      ? 'Identity selected. Click to change.'
+                      : 'Click to upload your identity file'}
                 </p>
                 <span className="font-sans text-[0.6875rem] text-[#879298] mt-1 bg-[#171C21] px-2 py-0.5 rounded border border-[#3D484E]/60 tracking-wider">
                   .json files only

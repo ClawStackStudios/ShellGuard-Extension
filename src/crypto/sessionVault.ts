@@ -73,9 +73,23 @@ export async function getSessionKey(id: string): Promise<CryptoKey | null> {
 }
 
 /**
- * Destroys the entire session vault, clearing all keys (Zeroization equivalent for IDB).
+ * Destroys the entire session vault, clearing all keys (Zeroization equivalent for IDB)
+ * and wiping volatile chrome.storage.session auth state.
  */
 export async function destroySessionVault(): Promise<void> {
+  if (typeof chrome !== 'undefined' && chrome.storage?.session?.remove) {
+    try {
+      await chrome.storage.session.remove([
+        'sg_session_token',
+        'sg_session_type',
+        'sg_session_expires_at',
+        'sg_session_user',
+      ]);
+    } catch {
+      // Proceed to clear IndexedDB even if session storage is unavailable
+    }
+  }
+
   const db = await openSessionDB();
   return new Promise((resolve, reject) => {
     const tx = db.transaction(STORE_NAME, 'readwrite');

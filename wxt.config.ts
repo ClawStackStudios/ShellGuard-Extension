@@ -25,6 +25,7 @@ export default defineConfig({
       'sidePanel',
       'favicon',
       'contextMenus',
+      'declarativeNetRequestWithHostAccess',
     ],
     host_permissions: [
       'http://*/*',

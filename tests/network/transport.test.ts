@@ -16,9 +16,11 @@ describe('Transport Sovereignty Rules', () => {
   it('correctly identifies Tailscale addresses', () => {
     expect(isTailscale('100.64.0.1')).toBe(true);
     expect(isTailscale('100.127.255.255')).toBe(true);
+    expect(isTailscale('vault.tail1234.ts.net')).toBe(true);
 
     expect(isTailscale('100.63.255.255')).toBe(false);
     expect(isTailscale('100.128.0.0')).toBe(false);
+    expect(isTailscale('ts.net')).toBe(false);
   });
 
   it('correctly identifies loopback addresses', () => {
