@@ -2,6 +2,11 @@ import React, { useState, useEffect, useCallback } from 'react';
 import { getSessionKey, destroySessionVault } from '../../src/crypto/sessionVault';
 import { getPinConfig, hasPinEnvelope, type PinConfig } from '../../src/crypto/pinVault';
 import { setUnauthorizedHandler } from '../../src/services/apiClient';
+import {
+  POPUP_LIFECYCLE_PORT,
+  WatchdogMessageSchema,
+  pingVaultActivity,
+} from '../../src/services/securityWatchdog';
 import { LoginGateway } from './components/LoginGateway';
 import { VaultDashboard, type SessionUserInfo } from './components/VaultDashboard';
 import { LockScreen } from './components/LockScreen';
@@ -55,6 +60,53 @@ export default function App(): React.JSX.Element {
     });
     return () => setUnauthorizedHandler(null);
   }, [checkAuth]);
+
+  // Keep popup lifecycle port connected & ping inactivity watchdog while unlocked
+  useEffect(() => {
+    if (authState !== 'unlocked') return;
+
+    let port: chrome.runtime.Port | null = null;
+    if (typeof chrome !== 'undefined' && typeof chrome.runtime?.connect === 'function') {
+      try {
+        port = chrome.runtime.connect({ name: POPUP_LIFECYCLE_PORT });
+      } catch {
+        port = null;
+      }
+    }
+
+    void pingVaultActivity();
+    let lastPing = Date.now();
+    const handleActivity = () => {
+      const now = Date.now();
+      if (now - lastPing >= 15_000) {
+        lastPing = now;
+        void pingVaultActivity();
+      }
+    };
+
+    window.addEventListener('pointerdown', handleActivity, { passive: true });
+    window.addEventListener('keydown', handleActivity, { passive: true });
+
+    const handleRuntimeMessage = (rawMessage: unknown) => {
+      const parsed = WatchdogMessageSchema.safeParse(rawMessage);
+      if (parsed.success && parsed.data.type === 'SG_VAULT_LOCKED') {
+        void checkAuth();
+      }
+    };
+
+    if (typeof chrome !== 'undefined' && chrome.runtime?.onMessage?.addListener) {
+      chrome.runtime.onMessage.addListener(handleRuntimeMessage);
+    }
+
+    return () => {
+      window.removeEventListener('pointerdown', handleActivity);
+      window.removeEventListener('keydown', handleActivity);
+      if (typeof chrome !== 'undefined' && chrome.runtime?.onMessage?.removeListener) {
+        chrome.runtime.onMessage.removeListener(handleRuntimeMessage);
+      }
+      port?.disconnect();
+    };
+  }, [authState, checkAuth]);
 
   if (authState === 'loading') {
     return (

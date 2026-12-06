@@ -36,6 +36,13 @@ import {
   matchItemsToUrl,
   getSavedEndpointConfig,
 } from '../../../src/services/vaultSyncService';
+import {
+  DEFAULT_SECURITY_SETTINGS,
+  copySecretWithAutoClear,
+  getSecuritySettings,
+  saveSecuritySettings,
+  type SecuritySettings,
+} from '../../../src/services/securityWatchdog';
 import type { DecryptedVaultItem } from '../../../src/types/vault';
 import { ItemDetailView } from './ItemDetailView';
 
@@ -104,11 +111,15 @@ export function VaultDashboard({ sessionUser, onLock }: VaultDashboardProps): Re
   const [pinSettingsError, setPinSettingsError] = useState<string | null>(null);
   const [pinSettingsNotice, setPinSettingsNotice] = useState<string | null>(null);
   const [isSavingPin, setIsSavingPin] = useState(false);
+  const [securitySettings, setSecuritySettings] = useState<SecuritySettings>(
+    DEFAULT_SECURITY_SETTINGS
+  );
 
   const endpoint = useMemo(() => getSavedEndpointConfig(), []);
 
   useEffect(() => {
     void getPinConfig().then((cfg) => setPinConfig(cfg));
+    void getSecuritySettings().then((sec) => setSecuritySettings(sec));
   }, []);
 
   const performSync = useCallback(async () => {
@@ -167,7 +178,7 @@ export function VaultDashboard({ sessionUser, onLock }: VaultDashboardProps): Re
 
   const handleCopy = (text: string, id: string) => {
     if (!text) return;
-    void navigator.clipboard.writeText(text);
+    void copySecretWithAutoClear(text);
     setCopiedId(id);
     setTimeout(() => setCopiedId((prev) => (prev === id ? null : prev)), 1500);
   };
@@ -862,6 +873,86 @@ export function VaultDashboard({ sessionUser, onLock }: VaultDashboardProps): Re
               {pinSettingsNotice && (
                 <p className="text-[11px] font-mono text-reef-emerald">{pinSettingsNotice}</p>
               )}
+            </div>
+
+            {/* Security & Watchdogs (#31 Auto-Lock, #32 Clipboard Auto-Clear) */}
+            <div className="bg-carapace-surface border border-carapace-border rounded-carapace p-3 space-y-3">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-semibold text-white">Security &amp; Watchdogs</span>
+                <span className="text-[10px] font-mono text-claw">Zone 0 Enforced</span>
+              </div>
+
+              <div className="flex items-center justify-between gap-2 text-xs">
+                <label htmlFor="sg-autolock-timeout" className="text-slate-300">
+                  Auto-Lock Timeout
+                </label>
+                <select
+                  id="sg-autolock-timeout"
+                  value={securitySettings.autoLockMinutes}
+                  onChange={(e) => {
+                    const val = Number(e.target.value) as SecuritySettings['autoLockMinutes'];
+                    void saveSecuritySettings({ autoLockMinutes: val }).then(setSecuritySettings);
+                  }}
+                  className="bg-carapace-floor border border-carapace-border rounded-row px-2 py-1 text-[11px] font-mono text-white focus:outline-none focus:border-claw"
+                >
+                  <option value={1}>1 minute</option>
+                  <option value={5}>5 minutes</option>
+                  <option value={15}>15 minutes</option>
+                  <option value={60}>1 hour</option>
+                  <option value={0}>Never</option>
+                </select>
+              </div>
+
+              <div className="flex items-center justify-between gap-2 text-xs">
+                <div className="min-w-0">
+                  <p className="text-slate-300">Lock on Popup Close</p>
+                  <p className="text-[10px] text-slate-400">
+                    Immediately zeroize session keys when popup closes
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={securitySettings.lockOnPopupClose}
+                  onClick={() => {
+                    void saveSecuritySettings({
+                      lockOnPopupClose: !securitySettings.lockOnPopupClose,
+                    }).then(setSecuritySettings);
+                  }}
+                  className={`w-9 h-5 rounded-full transition-colors p-0.5 shrink-0 ${
+                    securitySettings.lockOnPopupClose ? 'bg-claw' : 'bg-slate-700'
+                  }`}
+                >
+                  <div
+                    className={`w-4 h-4 rounded-full bg-white transition-transform ${
+                      securitySettings.lockOnPopupClose ? 'translate-x-4' : 'translate-x-0'
+                    }`}
+                  />
+                </button>
+              </div>
+
+              <div className="flex items-center justify-between gap-2 text-xs">
+                <label htmlFor="sg-clipboard-clear" className="text-slate-300">
+                  Clipboard Auto-Clear
+                </label>
+                <select
+                  id="sg-clipboard-clear"
+                  value={securitySettings.clipboardClearSeconds}
+                  onChange={(e) => {
+                    const val = Number(e.target.value) as SecuritySettings['clipboardClearSeconds'];
+                    void saveSecuritySettings({ clipboardClearSeconds: val }).then(
+                      setSecuritySettings
+                    );
+                  }}
+                  className="bg-carapace-floor border border-carapace-border rounded-row px-2 py-1 text-[11px] font-mono text-white focus:outline-none focus:border-claw"
+                >
+                  <option value={10}>10 seconds</option>
+                  <option value={30}>30 seconds</option>
+                  <option value={60}>1 minute</option>
+                  <option value={120}>2 minutes</option>
+                  <option value={0}>Never</option>
+                </select>
+              </div>
             </div>
 
             <div className="bg-carapace-surface border border-carapace-border rounded-carapace p-3 space-y-2 font-mono text-xs text-slate-300">

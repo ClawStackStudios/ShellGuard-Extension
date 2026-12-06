@@ -22,6 +22,7 @@ import {
   downloadAndDecryptAttachment,
   updateVaultItemOnServer,
 } from '../../../src/services/vaultSyncService';
+import { copySecretWithAutoClear } from '../../../src/services/securityWatchdog';
 import { isPermittedCleartextHost } from '../../../src/utils/transport';
 import type { DecryptedVaultItem, LinkedAttachmentRef } from '../../../src/types/vault';
 
@@ -93,7 +94,7 @@ export function ItemDetailView({
 
   const handleCopy = (value: string, key: string) => {
     if (!value) return;
-    void navigator.clipboard.writeText(value);
+    void copySecretWithAutoClear(value);
     setCopiedKey(key);
     setTimeout(() => setCopiedKey((prev) => (prev === key ? null : prev)), 1500);
   };
