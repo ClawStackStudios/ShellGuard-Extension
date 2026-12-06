@@ -1,4 +1,98 @@
 import { validateTransport } from '../utils/transport';
+import { ErrorResponseSchema } from '../types/auth';
+
+const ORIGIN_STRIP_RULE_ID = 9001;
+let activeOriginRuleFilter: string | null = null;
+
+export class ApiError extends Error {
+  status: number;
+  suggestion?: string;
+  details?: Array<{ path: string; message: string }>;
+
+  constructor(
+    status: number,
+    message: string,
+    suggestion?: string,
+    details?: Array<{ path: string; message: string }>
+  ) {
+    super(message);
+    this.name = 'ApiError';
+    this.status = status;
+    this.suggestion = suggestion;
+    this.details = details;
+  }
+}
+
+/**
+ * Resets the cached DNR rule filter (primarily for unit tests).
+ */
+export function resetOriginRuleCache(): void {
+  activeOriginRuleFilter = null;
+}
+
+/**
+ * Registers a session-scoped MV3 Declarative Net Request rule that removes the
+ * `Origin: chrome-extension://<id>` header strictly for extension-initiated
+ * (non-tab: TAB_ID_NONE / -1) fetch requests to the configured ShellGuard API.
+ *
+ * Why: ShellGuard server production CORS rejects unknown `chrome-extension://`
+ * origins and masks unhandled CORS errors as HTTP 500, while explicitly allowing
+ * originless native clients (`if (!origin) return callback(null, true)`).
+ * Scoping strictly to `tabIds: [-1]` guarantees zero impact on browser tabs.
+ */
+async function ensureExtensionOriginRule(targetUrl: string, pathPart: string): Promise<void> {
+  if (
+    typeof chrome === 'undefined' ||
+    typeof chrome.declarativeNetRequest?.updateSessionRules !== 'function'
+  ) {
+    return;
+  }
+
+  let apiUrlFilter: string;
+  try {
+    // new URL() normalizes away default ports (:443 for https, :80 for http)
+    // matching Chromium's internal network URL representation for DNR matching.
+    const parsed = new URL(targetUrl);
+    apiUrlFilter = `${parsed.origin}${pathPart}/api/`;
+  } catch {
+    return;
+  }
+
+  if (activeOriginRuleFilter === apiUrlFilter) {
+    return;
+  }
+
+  const tabIdNone = chrome.tabs?.TAB_ID_NONE ?? -1;
+
+  try {
+    await chrome.declarativeNetRequest.updateSessionRules({
+      removeRuleIds: [ORIGIN_STRIP_RULE_ID],
+      addRules: [
+        {
+          id: ORIGIN_STRIP_RULE_ID,
+          priority: 1,
+          action: {
+            type: 'modifyHeaders' as chrome.declarativeNetRequest.RuleActionType,
+            requestHeaders: [
+              {
+                header: 'Origin',
+                operation: 'remove' as chrome.declarativeNetRequest.HeaderOperation,
+              },
+            ],
+          },
+          condition: {
+            urlFilter: apiUrlFilter,
+            resourceTypes: ['xmlhttprequest' as chrome.declarativeNetRequest.ResourceType],
+            tabIds: [tabIdNone],
+          },
+        },
+      ],
+    });
+    activeOriginRuleFilter = apiUrlFilter;
+  } catch {
+    // Fail open to regular fetch if DNR session rules are unavailable in this runtime
+  }
+}
 
 export async function apiClient<T>(
   protocol: string,
@@ -7,12 +101,16 @@ export async function apiClient<T>(
   path: string,
   options: RequestInit
 ): Promise<T> {
-  const strippedProtocol = protocol.replace(/:\/\/$/, '').replace(/:$/, '');
+  const strippedProtocol = protocol.trim().replace(/:\/\/$/, '').replace(/:$/, '');
   const normalizedProtocol = `${strippedProtocol}:`;
 
   // Cleanly join host, port, and path ensuring no double slashes except after protocol
-  const baseHost = host.replace(/\/+$/, '');
-  const normalizedPort = port.startsWith(':') ? port : port ? `:${port}` : '';
+  const baseHost = host
+    .trim()
+    .replace(/^https?:\/\//i, '')
+    .replace(/\/+$/, '');
+  const cleanPort = port.trim().replace(/^:/, '');
+  const normalizedPort = cleanPort ? `:${cleanPort}` : '';
   const basePath = path.startsWith('/') ? path : `/${path}`;
 
   // Since host could contain paths (e.g. homelab.local/shellguard), we append port to host part before path
@@ -21,13 +119,20 @@ export async function apiClient<T>(
 
   const slashIndex = baseHost.indexOf('/');
   if (slashIndex !== -1) {
-      domainPart = baseHost.substring(0, slashIndex);
-      pathPart = baseHost.substring(slashIndex);
+    domainPart = baseHost.substring(0, slashIndex);
+    pathPart = baseHost.substring(slashIndex);
   }
 
-  const url = `${normalizedProtocol}//${domainPart}${normalizedPort}${pathPart}${basePath}`;
+  // Avoid duplicating :port if the user already included a port in the host field
+  const hostAlreadyHasPort = /:\d+$/.test(domainPart);
+  const effectivePort = hostAlreadyHasPort ? '' : normalizedPort;
+  const domainWithoutPort = hostAlreadyHasPort ? domainPart.replace(/:\d+$/, '') : domainPart;
 
-  validateTransport(normalizedProtocol, host);
+  validateTransport(normalizedProtocol, domainWithoutPort);
+
+  const url = `${normalizedProtocol}//${domainPart}${effectivePort}${pathPart}${basePath}`;
+
+  await ensureExtensionOriginRule(url, pathPart);
 
   const response = await fetch(url, {
     ...options,
@@ -39,7 +144,20 @@ export async function apiClient<T>(
 
   if (!response.ok) {
     const errorBody = await response.text();
-    throw new Error(`API Error ${response.status}: ${errorBody}`);
+    try {
+      const parsedJson: unknown = JSON.parse(errorBody);
+      const parsedError = ErrorResponseSchema.safeParse(parsedJson);
+      if (parsedError.success) {
+        const { error, suggestion, details } = parsedError.data;
+        const message = suggestion ? `${error} ${suggestion}` : error;
+        throw new ApiError(response.status, message, suggestion, details);
+      }
+    } catch (parseErr) {
+      if (parseErr instanceof ApiError) {
+        throw parseErr;
+      }
+    }
+    throw new ApiError(response.status, `API Error ${response.status}: ${errorBody}`);
   }
 
   const json = await response.json();
