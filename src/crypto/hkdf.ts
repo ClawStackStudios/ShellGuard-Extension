@@ -49,6 +49,8 @@ export async function deriveDomainKey(baseKey: CryptoKey, userUuid: string, name
   );
 }
 
+export const SHELLCRYPTION_V1_INFO = 'clawchives-shellcryption-v1';
+
 /**
  * Convenience method to derive a single domain key directly from strings.
  */
@@ -62,4 +64,39 @@ export async function deriveDomainKeyFromSecret(masterSecret: string, userUuid: 
     ['deriveKey']
   );
   return deriveDomainKey(baseKey, userUuid, namespace);
+}
+
+/**
+ * Derives the non-extractable ShellCryption v1 AES-GCM-256 key compatible with
+ * ShellGuard Web (`clawchives-shellcryption-v1` info string, `userUuid` salt).
+ */
+export async function deriveShellCryptionKey(
+  masterSecret: string | Uint8Array,
+  userUuid: string
+): Promise<CryptoKey> {
+  const enc = new TextEncoder();
+  const secretBuffer = typeof masterSecret === 'string' ? enc.encode(masterSecret) : masterSecret;
+  const salt = enc.encode(userUuid);
+  const info = enc.encode(SHELLCRYPTION_V1_INFO);
+
+  const baseKey = await crypto.subtle.importKey(
+    'raw',
+    secretBuffer as BufferSource,
+    { name: 'HKDF' },
+    false,
+    ['deriveKey']
+  );
+
+  return await crypto.subtle.deriveKey(
+    {
+      name: 'HKDF',
+      hash: 'SHA-256',
+      salt,
+      info,
+    },
+    baseKey,
+    { name: 'AES-GCM', length: 256 },
+    false,
+    ['encrypt', 'decrypt']
+  );
 }

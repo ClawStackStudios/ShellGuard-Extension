@@ -8,7 +8,7 @@ import {
 } from '../types/auth';
 import { sha256 } from '@noble/hashes/sha2.js';
 import { bytesToHex } from '@noble/hashes/utils.js';
-import { deriveMasterPRK, deriveDomainKey } from '../crypto/hkdf';
+import { deriveMasterPRK, deriveDomainKey, deriveShellCryptionKey } from '../crypto/hkdf';
 import { saveSessionKey } from '../crypto/sessionVault';
 import { zeroizeBuffer } from '../crypto/zeroizer';
 
@@ -78,9 +78,11 @@ export async function login(
   try {
     const baseKey = await deriveMasterPRK(rawKeyBytes, saltUuid);
     const pearlsKey = await deriveDomainKey(baseKey, saltUuid, 'vault_pearls');
+    const shellKey = await deriveShellCryptionKey(rawKeyBytes, saltUuid);
 
-    // Store strictly non-extractable key in IndexedDB session vault
+    // Store strictly non-extractable keys in IndexedDB session vault
     await saveSessionKey('vault_pearls', pearlsKey);
+    await saveSessionKey('shellcryption_v1', shellKey);
   } finally {
     zeroizeBuffer(rawKeyBytes);
   }

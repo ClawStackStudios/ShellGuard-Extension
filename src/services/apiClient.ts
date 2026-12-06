@@ -1,8 +1,17 @@
 import { validateTransport } from '../utils/transport';
 import { ErrorResponseSchema } from '../types/auth';
+import { destroySessionVault } from '../crypto/sessionVault';
 
 const ORIGIN_STRIP_RULE_ID = 9001;
 let activeOriginRuleFilter: string | null = null;
+let unauthorizedHandler: (() => void) | null = null;
+
+/**
+ * Registers an optional UI callback invoked when any API call receives HTTP 401.
+ */
+export function setUnauthorizedHandler(handler: (() => void) | null): void {
+  unauthorizedHandler = handler;
+}
 
 export class ApiError extends Error {
   status: number;
@@ -28,6 +37,19 @@ export class ApiError extends Error {
  */
 export function resetOriginRuleCache(): void {
   activeOriginRuleFilter = null;
+}
+
+async function getVolatileSessionToken(): Promise<string | null> {
+  if (typeof chrome === 'undefined' || typeof chrome.storage?.session?.get !== 'function') {
+    return null;
+  }
+  try {
+    const result = await chrome.storage.session.get('sg_session_token');
+    const token = result?.sg_session_token;
+    return typeof token === 'string' && token.length > 0 ? token : null;
+  } catch {
+    return null;
+  }
 }
 
 /**
@@ -134,15 +156,26 @@ export async function apiClient<T>(
 
   await ensureExtensionOriginRule(url, pathPart);
 
+  const sessionToken = await getVolatileSessionToken();
   const response = await fetch(url, {
     ...options,
     headers: {
       'Content-Type': 'application/json',
+      ...(sessionToken ? { Authorization: `Bearer ${sessionToken}` } : {}),
       ...options.headers,
     },
   });
 
   if (!response.ok) {
+    if (response.status === 401) {
+      try {
+        await destroySessionVault();
+      } catch {
+        // Proceed to throw ApiError even if IDB cleanup fails
+      }
+      unauthorizedHandler?.();
+    }
+
     const errorBody = await response.text();
     try {
       const parsedJson: unknown = JSON.parse(errorBody);

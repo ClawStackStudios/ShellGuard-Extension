@@ -106,4 +106,61 @@ describe('apiClient', () => {
       expect(err).toBeInstanceOf(ApiError);
     }
   });
+
+  it('injects Authorization Bearer token from chrome.storage.session', async () => {
+    (globalThis as unknown as { chrome: unknown }).chrome = {
+      storage: {
+        session: {
+          get: vi.fn().mockResolvedValue({ sg_session_token: 'api-live-token-xyz' }),
+        },
+      },
+    };
+
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      json: () => Promise.resolve({ success: true, data: [] }),
+    });
+    global.fetch = fetchMock;
+
+    await apiClient('https', 'vault.example.com', '443', '/api/vault', { method: 'GET' });
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      'https://vault.example.com:443/api/vault',
+      expect.objectContaining({
+        headers: expect.objectContaining({
+          Authorization: 'Bearer api-live-token-xyz',
+        }),
+      })
+    );
+  });
+
+  it('triggers fail-closed session cleanup and unauthorized handler on HTTP 401', async () => {
+    const removeMock = vi.fn().mockResolvedValue(undefined);
+    (globalThis as unknown as { chrome: unknown }).chrome = {
+      storage: {
+        session: {
+          get: vi.fn().mockResolvedValue({ sg_session_token: 'expired-token' }),
+          remove: removeMock,
+        },
+      },
+    };
+
+    const { setUnauthorizedHandler } = await import('../../src/services/apiClient');
+    const onUnauth = vi.fn();
+    setUnauthorizedHandler(onUnauth);
+
+    global.fetch = vi.fn().mockResolvedValue({
+      ok: false,
+      status: 401,
+      text: () => Promise.resolve(JSON.stringify({ success: false, error: 'Invalid token' })),
+    });
+
+    await expect(
+      apiClient('https', 'vault.example.com', '443', '/api/vault', { method: 'GET' })
+    ).rejects.toMatchObject({ status: 401 });
+
+    expect(removeMock).toHaveBeenCalled();
+    expect(onUnauth).toHaveBeenCalledTimes(1);
+    setUnauthorizedHandler(null);
+  });
 });

@@ -49,6 +49,21 @@ export function fallbackDeriveDomainKeyRaw(
 }
 
 /**
+ * Fallback: Derives the raw 256-bit ShellCryption v1 key (`clawchives-shellcryption-v1`).
+ */
+export function fallbackDeriveShellCryptionKeyRaw(
+  masterSecret: string | Uint8Array,
+  userUuid: string
+): Uint8Array {
+  const enc = new TextEncoder();
+  const secretBuffer = typeof masterSecret === 'string' ? enc.encode(masterSecret) : masterSecret;
+  const salt = enc.encode(userUuid);
+  const info = enc.encode('clawchives-shellcryption-v1');
+
+  return hkdf(sha256, secretBuffer, salt, info, 32);
+}
+
+/**
  * Fallback: Seals (encrypts) plaintext using noble/ciphers AES-GCM-256.
  */
 export function fallbackSealEnvelope(
