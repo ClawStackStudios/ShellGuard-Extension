@@ -94,6 +94,7 @@ export async function login(
       sg_session_type: parsedResponse.data.type,
       sg_session_expires_at: parsedResponse.data.expiresAt ?? null,
       sg_session_user: parsedResponse.data.user ?? null,
+      sg_session_key_hash: keyHash,
     });
   }
 

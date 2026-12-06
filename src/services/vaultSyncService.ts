@@ -307,10 +307,10 @@ export async function syncVaultFromServer(
   }
 
   const [rawPearls, rawNotes, rawKeys, rawAttachments] = await Promise.all([
-    apiClient<unknown>(endpoint.protocol, endpoint.host, endpoint.port, '/api/vault', { method: 'GET' }),
-    apiClient<unknown>(endpoint.protocol, endpoint.host, endpoint.port, '/api/notes', { method: 'GET' }),
-    apiClient<unknown>(endpoint.protocol, endpoint.host, endpoint.port, '/api/keys', { method: 'GET' }),
-    apiClient<unknown>(endpoint.protocol, endpoint.host, endpoint.port, '/api/attachments', { method: 'GET' }),
+    apiClient<unknown>(endpoint.protocol, endpoint.host, endpoint.port, '/api/vault', { method: 'GET', skipAutoLockOn401: true }),
+    apiClient<unknown>(endpoint.protocol, endpoint.host, endpoint.port, '/api/notes', { method: 'GET', skipAutoLockOn401: true }),
+    apiClient<unknown>(endpoint.protocol, endpoint.host, endpoint.port, '/api/keys', { method: 'GET', skipAutoLockOn401: true }),
+    apiClient<unknown>(endpoint.protocol, endpoint.host, endpoint.port, '/api/attachments', { method: 'GET', skipAutoLockOn401: true }),
   ]);
 
   const cache: EncryptedVaultCache = {

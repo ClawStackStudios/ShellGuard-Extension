@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { deriveShellCryptionKey } from '../../src/crypto/hkdf';
 import { encryptShellField } from '../../src/crypto/aesGcm';
-import { syncVaultFromServer, matchItemsToUrl } from '../../src/services/vaultSyncService';
+import { syncVaultFromServer, loadCachedVault, matchItemsToUrl } from '../../src/services/vaultSyncService';
 import * as apiClientModule from '../../src/services/apiClient';
 
 describe('Real-Server Vault Sync Service', () => {
@@ -145,5 +145,31 @@ describe('Real-Server Vault Sync Service', () => {
     expect(res.activeDomain).toBe('gist.github.com');
     expect(res.matching.map((i) => i.id)).toEqual(['1']);
     expect(res.other.map((i) => i.id)).toEqual(['2']);
+  });
+
+  it('loads and decrypts cached ciphertext vault offline without hitting server', async () => {
+    const shellKey = await deriveShellCryptionKey(masterKey, userUuid);
+    const encSecret = await encryptShellField('offline-cached-secret', shellKey, 'vault_pearls', 'p-off');
+
+    (globalThis as unknown as { chrome: unknown }).chrome = {
+      storage: {
+        local: {
+          get: vi.fn().mockResolvedValue({
+            sg_vault_cache: {
+              lastSyncedAt: '2026-12-06T09:00:00Z',
+              pearls: [{ id: 'p-off', title: 'Offline Entry', secret: encSecret }],
+              notes: [],
+              keys: [],
+              attachments: [],
+            },
+          }),
+        },
+      },
+    };
+
+    const cached = await loadCachedVault(shellKey);
+    expect(cached).not.toBeNull();
+    expect(cached?.items).toHaveLength(1);
+    expect(cached?.items[0].secret).toBe('offline-cached-secret');
   });
 });

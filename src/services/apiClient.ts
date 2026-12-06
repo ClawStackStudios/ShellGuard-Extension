@@ -116,13 +116,18 @@ async function ensureExtensionOriginRule(targetUrl: string, pathPart: string): P
   }
 }
 
+export interface ApiRequestOptions extends RequestInit {
+  skipAutoLockOn401?: boolean;
+}
+
 export async function apiClient<T>(
   protocol: string,
   host: string,
   port: string,
   path: string,
-  options: RequestInit
+  options: ApiRequestOptions
 ): Promise<T> {
+  const { skipAutoLockOn401, ...fetchOptions } = options;
   const strippedProtocol = protocol.trim().replace(/:\/\/$/, '').replace(/:$/, '');
   const normalizedProtocol = `${strippedProtocol}:`;
 
@@ -158,16 +163,16 @@ export async function apiClient<T>(
 
   const sessionToken = await getVolatileSessionToken();
   const response = await fetch(url, {
-    ...options,
+    ...fetchOptions,
     headers: {
       'Content-Type': 'application/json',
       ...(sessionToken ? { Authorization: `Bearer ${sessionToken}` } : {}),
-      ...options.headers,
+      ...fetchOptions.headers,
     },
   });
 
   if (!response.ok) {
-    if (response.status === 401) {
+    if (response.status === 401 && !skipAutoLockOn401) {
       try {
         await destroySessionVault();
       } catch {

@@ -346,5 +346,6 @@ On branch `feat/stage-03-vault-dashboard-sync`, I implemented:
 3. **Real-Server Vault Sync (#23)**: Created `src/types/vault.ts` and `src/services/vaultSyncService.ts` querying `/api/vault`, `/api/notes`, `/api/keys`, and `/api/attachments` in parallel, caching strictly ciphertext-only envelopes in `chrome.storage.local`, and decrypting in volatile RAM.
 4. **Zero-Placeholder Dashboard (#24)**: Created `entrypoints/popup/components/VaultDashboard.tsx` purging all hardcoded mock items, adding active-tab URI matching (`AUTOFILL SUGGESTIONS`), live search/kind filters, Eye-beside-Copy, WebCrypto CSPRNG generator, and Lock/Full Logout.
 5. **Docs & Release Alignment (#25)**: Aligned `wire-contracts.md`, `stage-03-vault-dashboard/prompt.md`, `ROADMAP.md`, `meta-prompt-antigravity.md`, and created `RELEASE-v0.0.0.5.md`.
+6. **PIN Lock & Offline Encrypted Cache (#27–#30)**: Implemented `src/crypto/pinVault.ts` (PBKDF2-SHA256 600k iterations + AES-GCM-256 + 3-strike kill switch), `entrypoints/popup/components/LockScreen.tsx` (`Screen 8` 6-digit keypad), tri-state `App.tsx` router, `background.ts` `onStartup` key flush, Settings `Fast Unlock Options` (Unlock with PIN + Require Master ClawKey on Restart toggle), and offline/401-safe cached sync in `VaultDashboard.tsx`.
 
 

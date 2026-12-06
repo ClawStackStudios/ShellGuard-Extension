@@ -1,35 +1,46 @@
 import React, { useState, useEffect, useCallback } from 'react';
-import { getSessionKey } from '../../src/crypto/sessionVault';
+import { getSessionKey, destroySessionVault } from '../../src/crypto/sessionVault';
+import { getPinConfig, hasPinEnvelope, type PinConfig } from '../../src/crypto/pinVault';
 import { setUnauthorizedHandler } from '../../src/services/apiClient';
 import { LoginGateway } from './components/LoginGateway';
 import { VaultDashboard, type SessionUserInfo } from './components/VaultDashboard';
+import { LockScreen } from './components/LockScreen';
+
+type AuthState = 'loading' | 'unlocked' | 'locked' | 'logged_out';
 
 export default function App(): React.JSX.Element {
-  const [isAuthenticated, setIsAuthenticated] = useState<boolean | null>(null);
+  const [authState, setAuthState] = useState<AuthState>('loading');
   const [sessionUser, setSessionUser] = useState<SessionUserInfo | null>(null);
+  const [pinConfig, setPinConfig] = useState<PinConfig | null>(null);
 
   const checkAuth = useCallback(async () => {
     try {
       const shellKey = await getSessionKey('shellcryption_v1');
-      if (!shellKey) {
-        setIsAuthenticated(false);
-        setSessionUser(null);
-        return;
-      }
+      let hasToken = true;
 
       if (typeof chrome !== 'undefined' && typeof chrome.storage?.session?.get === 'function') {
         const session = await chrome.storage.session.get(['sg_session_token', 'sg_session_user']);
-        if (!session?.sg_session_token) {
-          setIsAuthenticated(false);
-          setSessionUser(null);
-          return;
-        }
-        setSessionUser((session.sg_session_user as SessionUserInfo | null) ?? null);
+        hasToken = Boolean(session?.sg_session_token);
+        setSessionUser((session?.sg_session_user as SessionUserInfo | null) ?? null);
       }
 
-      setIsAuthenticated(true);
+      if (shellKey && hasToken) {
+        setAuthState('unlocked');
+        return;
+      }
+
+      const pinReady = await hasPinEnvelope();
+      if (pinReady) {
+        const config = await getPinConfig();
+        setPinConfig(config);
+        setAuthState('locked');
+        return;
+      }
+
+      setAuthState('logged_out');
+      setSessionUser(null);
     } catch {
-      setIsAuthenticated(false);
+      setAuthState('logged_out');
       setSessionUser(null);
     }
   }, []);
@@ -40,21 +51,37 @@ export default function App(): React.JSX.Element {
 
   useEffect(() => {
     setUnauthorizedHandler(() => {
-      setIsAuthenticated(false);
-      setSessionUser(null);
+      void checkAuth();
     });
     return () => setUnauthorizedHandler(null);
-  }, []);
+  }, [checkAuth]);
 
-  if (isAuthenticated === null) {
+  if (authState === 'loading') {
     return (
-      <div className="w-[390px] h-[600px] bg-[#0F1419] flex items-center justify-center">
+      <div className="w-[384px] h-[560px] bg-[#0F1419] flex items-center justify-center">
         <span className="w-8 h-8 rounded-full bg-[#06B6D4] animate-pulse"></span>
       </div>
     );
   }
 
-  if (!isAuthenticated) {
+  if (authState === 'locked') {
+    return (
+      <LockScreen
+        pinConfig={pinConfig}
+        onUnlockSuccess={() => {
+          void checkAuth();
+        }}
+        onFallbackToMaster={() => {
+          void destroySessionVault().finally(() => {
+            setSessionUser(null);
+            setAuthState('logged_out');
+          });
+        }}
+      />
+    );
+  }
+
+  if (authState === 'logged_out') {
     return (
       <LoginGateway
         onSuccess={() => {
@@ -68,8 +95,7 @@ export default function App(): React.JSX.Element {
     <VaultDashboard
       sessionUser={sessionUser}
       onLock={() => {
-        setIsAuthenticated(false);
-        setSessionUser(null);
+        void checkAuth();
       }}
     />
   );
