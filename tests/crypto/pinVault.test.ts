@@ -133,4 +133,33 @@ describe('PIN Key-Wrapping Enclave (pinVault)', () => {
 
     await clearPinVault();
   });
+
+  it('enforces Master ClawKey + PIN on unlock when requireClawKeyWithPin=true', async () => {
+    const { chromeMock } = createMockChromeStorage();
+    (globalThis as unknown as { chrome: unknown }).chrome = chromeMock;
+    vi.spyOn(sessionVaultModule, 'saveSessionKey').mockResolvedValue(undefined);
+
+    await wrapSessionWithPin({
+      pin: '555444',
+      rawClawKey: sampleKey,
+      userUuid,
+      token: 'api-token-2fa',
+      tokenType: 'human',
+      expiresAt: null,
+      user: { uuid: userUuid, username: 'lucas', displayName: 'Lucas' },
+      requireMasterOnRestart: false,
+      requireClawKeyWithPin: true,
+    });
+
+    // Missing ClawKey throws without burning strikes
+    await expect(unwrapSessionWithPin('555444')).rejects.toThrow(/Master ClawKey is required/);
+
+    // Wrong ClawKey fails with InvalidPinError
+    await expect(unwrapSessionWithPin('555444', 'hu-wrongkey')).rejects.toBeInstanceOf(
+      InvalidPinError
+    );
+
+    // Correct ClawKey + PIN succeeds
+    await expect(unwrapSessionWithPin('555444', sampleKey)).resolves.toBeUndefined();
+  });
 });

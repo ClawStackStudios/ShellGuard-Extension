@@ -75,6 +75,7 @@ export async function login(
   const saltUuid = parsedResponse.data.user?.uuid || validUuid || keyHash;
 
   const rawKeyBytes = enc.encode(cleanedKey);
+  let sessionSecretEnvelope: { iv: string; ct: string } | null = null;
   try {
     const baseKey = await deriveMasterPRK(rawKeyBytes, saltUuid);
     const pearlsKey = await deriveDomainKey(baseKey, saltUuid, 'vault_pearls');
@@ -83,6 +84,31 @@ export async function login(
     // Store strictly non-extractable keys in IndexedDB session vault
     await saveSessionKey('vault_pearls', pearlsKey);
     await saveSessionKey('shellcryption_v1', shellKey);
+
+    // Create an ephemeral non-extractable wrapping key so PIN setup works without re-entering ClawKey
+    if (typeof crypto?.subtle?.generateKey === 'function') {
+      const wrapKey = await crypto.subtle.generateKey(
+        { name: 'AES-GCM', length: 256 },
+        false,
+        ['encrypt', 'decrypt']
+      );
+      const iv = crypto.getRandomValues(new Uint8Array(12));
+      const ctBuf = await crypto.subtle.encrypt(
+        { name: 'AES-GCM', iv, tagLength: 128 },
+        wrapKey,
+        rawKeyBytes
+      );
+      await saveSessionKey('session_wrap_key', wrapKey);
+      const toB64 = (bytes: Uint8Array) => {
+        let bin = '';
+        for (let i = 0; i < bytes.byteLength; i++) bin += String.fromCharCode(bytes[i]);
+        return btoa(bin);
+      };
+      sessionSecretEnvelope = {
+        iv: toB64(iv),
+        ct: toB64(new Uint8Array(ctBuf)),
+      };
+    }
   } finally {
     zeroizeBuffer(rawKeyBytes);
   }
@@ -95,6 +121,7 @@ export async function login(
       sg_session_expires_at: parsedResponse.data.expiresAt ?? null,
       sg_session_user: parsedResponse.data.user ?? null,
       sg_session_key_hash: keyHash,
+      ...(sessionSecretEnvelope ? { sg_session_secret_envelope: sessionSecretEnvelope } : {}),
     });
   }
 

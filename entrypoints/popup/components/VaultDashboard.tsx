@@ -17,19 +17,15 @@ import {
   LogOut,
   AlertTriangle,
   Check,
-  KeyRound as KeyIcon,
 } from 'lucide-react';
-import { sha256 } from '@noble/hashes/sha2.js';
-import { bytesToHex } from '@noble/hashes/utils.js';
 import { getSessionKey, destroySessionVault } from '../../../src/crypto/sessionVault';
 import {
   getPinConfig,
-  wrapSessionWithPin,
+  wrapCurrentSessionWithPin,
   clearPinVault,
-  migratePinRestartSetting,
+  migratePinSettings,
   type PinConfig,
 } from '../../../src/crypto/pinVault';
-import { zeroizeBuffer } from '../../../src/crypto/zeroizer';
 import type { ShellFieldKey } from '../../../src/crypto/aesGcm';
 import { ApiError } from '../../../src/services/apiClient';
 import {
@@ -96,9 +92,12 @@ export function VaultDashboard({ sessionUser, onLock }: VaultDashboardProps): Re
   const [showPinSetup, setShowPinSetup] = useState(false);
   const [setupPin, setSetupPin] = useState('');
   const [setupPinConfirm, setSetupPinConfirm] = useState('');
-  const [setupClawKey, setSetupClawKey] = useState('');
+  const [setupRequireClawKeyWithPin, setSetupRequireClawKeyWithPin] = useState(false);
   const [setupRequireMaster, setSetupRequireMaster] = useState(true);
-  const [pendingRestartToggle, setPendingRestartToggle] = useState<boolean | null>(null);
+  const [pendingPinUpdates, setPendingPinUpdates] = useState<{
+    requireMasterOnRestart?: boolean;
+    requireClawKeyWithPin?: boolean;
+  } | null>(null);
   const [migratePinInput, setMigratePinInput] = useState('');
   const [pinSettingsError, setPinSettingsError] = useState<string | null>(null);
   const [pinSettingsNotice, setPinSettingsNotice] = useState<string | null>(null);
@@ -204,55 +203,17 @@ export function VaultDashboard({ sessionUser, onLock }: VaultDashboardProps): Re
       setPinSettingsError('PINs do not match.');
       return;
     }
-    const cleanedKey = setupClawKey.trim().replace(/^["']|["']$/g, '').replace(/[\s\r\n]+/g, '');
-    if (!cleanedKey) {
-      setPinSettingsError('Confirm your Master ClawKey to wrap the session key.');
-      return;
-    }
 
     setIsSavingPin(true);
     try {
-      const enc = new TextEncoder();
-      const keyBytes = enc.encode(cleanedKey);
-      let enteredHash = '';
-      try {
-        enteredHash = bytesToHex(sha256(keyBytes));
-      } finally {
-        zeroizeBuffer(keyBytes);
-      }
-
-      if (typeof chrome !== 'undefined' && typeof chrome.storage?.session?.get === 'function') {
-        const sess = await chrome.storage.session.get([
-          'sg_session_token',
-          'sg_session_type',
-          'sg_session_expires_at',
-          'sg_session_user',
-          'sg_session_key_hash',
-        ]);
-
-        if (sess?.sg_session_key_hash && sess.sg_session_key_hash !== enteredHash) {
-          throw new Error('Master ClawKey does not match the active session.');
-        }
-
-        const userObj = (sess?.sg_session_user as SessionUserInfo | null) ?? sessionUser;
-        const userUuid = userObj?.uuid || enteredHash;
-
-        const cfg = await wrapSessionWithPin({
-          pin: setupPin,
-          rawClawKey: cleanedKey,
-          userUuid,
-          token: (sess?.sg_session_token as string) || '',
-          tokenType: (sess?.sg_session_type as 'human' | 'agent') || 'human',
-          expiresAt: (sess?.sg_session_expires_at as string | null) ?? null,
-          user: userObj,
-          requireMasterOnRestart: setupRequireMaster,
-        });
-        setPinConfig(cfg);
-      }
-
+      const cfg = await wrapCurrentSessionWithPin({
+        pin: setupPin,
+        requireMasterOnRestart: setupRequireMaster,
+        requireClawKeyWithPin: setupRequireClawKeyWithPin,
+      });
+      setPinConfig(cfg);
       setSetupPin('');
       setSetupPinConfirm('');
-      setSetupClawKey('');
       setShowPinSetup(false);
       setPinSettingsNotice('6-digit PIN unlock enabled.');
     } catch (err: unknown) {
@@ -269,29 +230,25 @@ export function VaultDashboard({ sessionUser, onLock }: VaultDashboardProps): Re
       await clearPinVault();
       setPinConfig(null);
       setShowPinSetup(false);
-      setPendingRestartToggle(null);
+      setPendingPinUpdates(null);
       setPinSettingsNotice('PIN unlock disabled.');
     } else {
       setShowPinSetup((prev) => !prev);
     }
   };
 
-  const handleConfirmMigrateRestart = async (e: React.FormEvent) => {
+  const handleConfirmMigrateSettings = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (pendingRestartToggle === null) return;
+    if (!pendingPinUpdates) return;
     setPinSettingsError(null);
     setPinSettingsNotice(null);
     setIsSavingPin(true);
     try {
-      const updated = await migratePinRestartSetting(migratePinInput, pendingRestartToggle);
+      const updated = await migratePinSettings(migratePinInput, pendingPinUpdates);
       setPinConfig(updated);
-      setPendingRestartToggle(null);
+      setPendingPinUpdates(null);
       setMigratePinInput('');
-      setPinSettingsNotice(
-        updated.requireMasterOnRestart
-          ? 'Master ClawKey will be required on browser restart.'
-          : 'PIN unlock will persist across browser restarts.'
-      );
+      setPinSettingsNotice('PIN unlock preferences updated.');
     } catch (err: unknown) {
       setMigratePinInput('');
       setPinSettingsError(err instanceof Error ? err.message : 'Failed to update setting.');
@@ -703,43 +660,82 @@ export function VaultDashboard({ sessionUser, onLock }: VaultDashboardProps): Re
                 </button>
               </div>
 
-              {/* Require Master ClawKey on Browser Restart Toggle */}
+              {/* Secondary Toggles when PIN is Enabled */}
               {pinConfig?.enabled && (
-                <div className="flex items-center justify-between gap-2 py-1">
-                  <div className="min-w-0">
-                    <p className="text-xs font-medium text-white">
-                      Require Master ClawKey on Restart
-                    </p>
-                    <p className="text-[10px] text-slate-400">
-                      {pinConfig.requireMasterOnRestart
-                        ? 'Re-enter ClawKey after browser close'
-                        : 'PIN persists for offline/cached unlock'}
-                    </p>
-                  </div>
-                  <button
-                    type="button"
-                    role="switch"
-                    aria-checked={pinConfig.requireMasterOnRestart}
-                    onClick={() => {
-                      setPinSettingsError(null);
-                      setPinSettingsNotice(null);
-                      setPendingRestartToggle(!pinConfig.requireMasterOnRestart);
-                      setMigratePinInput('');
-                    }}
-                    className={`w-9 h-5 rounded-full transition-colors p-0.5 shrink-0 ${
-                      pinConfig.requireMasterOnRestart ? 'bg-claw' : 'bg-slate-700'
-                    }`}
-                  >
-                    <div
-                      className={`w-4 h-4 rounded-full bg-white transition-transform ${
-                        pinConfig.requireMasterOnRestart ? 'translate-x-4' : 'translate-x-0'
+                <>
+                  <div className="flex items-center justify-between gap-2 py-1 border-b border-carapace-border/60">
+                    <div className="min-w-0">
+                      <p className="text-xs font-medium text-white">
+                        Require ClawKey with PIN on Unlock
+                      </p>
+                      <p className="text-[10px] text-slate-400">
+                        {pinConfig.requireClawKeyWithPin
+                          ? '2FA: requires Master ClawKey + PIN'
+                          : 'Fast unlock with 6-digit PIN only'}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={pinConfig.requireClawKeyWithPin}
+                      onClick={() => {
+                        setPinSettingsError(null);
+                        setPinSettingsNotice(null);
+                        setPendingPinUpdates({
+                          requireClawKeyWithPin: !pinConfig.requireClawKeyWithPin,
+                        });
+                        setMigratePinInput('');
+                      }}
+                      className={`w-9 h-5 rounded-full transition-colors p-0.5 shrink-0 ${
+                        pinConfig.requireClawKeyWithPin ? 'bg-claw' : 'bg-slate-700'
                       }`}
-                    />
-                  </button>
-                </div>
+                    >
+                      <div
+                        className={`w-4 h-4 rounded-full bg-white transition-transform ${
+                          pinConfig.requireClawKeyWithPin ? 'translate-x-4' : 'translate-x-0'
+                        }`}
+                      />
+                    </button>
+                  </div>
+
+                  <div className="flex items-center justify-between gap-2 py-1">
+                    <div className="min-w-0">
+                      <p className="text-xs font-medium text-white">
+                        Require Master ClawKey on Restart
+                      </p>
+                      <p className="text-[10px] text-slate-400">
+                        {pinConfig.requireMasterOnRestart
+                          ? 'Re-enter ClawKey after browser close'
+                          : 'PIN persists for offline/cached unlock'}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={pinConfig.requireMasterOnRestart}
+                      onClick={() => {
+                        setPinSettingsError(null);
+                        setPinSettingsNotice(null);
+                        setPendingPinUpdates({
+                          requireMasterOnRestart: !pinConfig.requireMasterOnRestart,
+                        });
+                        setMigratePinInput('');
+                      }}
+                      className={`w-9 h-5 rounded-full transition-colors p-0.5 shrink-0 ${
+                        pinConfig.requireMasterOnRestart ? 'bg-claw' : 'bg-slate-700'
+                      }`}
+                    >
+                      <div
+                        className={`w-4 h-4 rounded-full bg-white transition-transform ${
+                          pinConfig.requireMasterOnRestart ? 'translate-x-4' : 'translate-x-0'
+                        }`}
+                      />
+                    </button>
+                  </div>
+                </>
               )}
 
-              {/* Inline PIN Setup Drawer */}
+              {/* Inline PIN Setup Drawer (No ClawKey required to set PIN) */}
               {showPinSetup && !pinConfig?.enabled && (
                 <form
                   onSubmit={(e) => void handleEnablePinSubmit(e)}
@@ -767,16 +763,15 @@ export function VaultDashboard({ sessionUser, onLock }: VaultDashboardProps): Re
                       className="bg-carapace-floor border border-carapace-border rounded-row px-2.5 py-1.5 text-xs font-mono text-white focus:outline-none focus:border-claw"
                     />
                   </div>
-                  <div className="relative">
-                    <KeyIcon className="w-3.5 h-3.5 absolute left-2.5 top-2 text-slate-400" />
+                  <label className="flex items-center gap-2 text-[11px] text-slate-300 cursor-pointer">
                     <input
-                      type="password"
-                      value={setupClawKey}
-                      onChange={(e) => setSetupClawKey(e.target.value)}
-                      placeholder="Confirm Master ClawKey (hu-... / lb-...)"
-                      className="w-full bg-carapace-floor border border-carapace-border rounded-row pl-8 pr-2.5 py-1.5 text-xs font-mono text-white focus:outline-none focus:border-claw"
+                      type="checkbox"
+                      checked={setupRequireClawKeyWithPin}
+                      onChange={(e) => setSetupRequireClawKeyWithPin(e.target.checked)}
+                      className="rounded border-carapace-border bg-carapace-floor text-claw"
                     />
-                  </div>
+                    <span>Require Master ClawKey with PIN on unlock</span>
+                  </label>
                   <label className="flex items-center gap-2 text-[11px] text-slate-300 cursor-pointer">
                     <input
                       type="checkbox"
@@ -806,17 +801,13 @@ export function VaultDashboard({ sessionUser, onLock }: VaultDashboardProps): Re
               )}
 
               {/* Inline PIN Migration Prompt */}
-              {pendingRestartToggle !== null && (
+              {pendingPinUpdates !== null && (
                 <form
-                  onSubmit={(e) => void handleConfirmMigrateRestart(e)}
+                  onSubmit={(e) => void handleConfirmMigrateSettings(e)}
                   className="pt-2 border-t border-carapace-border space-y-2"
                 >
                   <p className="text-[11px] text-slate-300">
-                    Enter your 6-digit PIN to{' '}
-                    {pendingRestartToggle
-                      ? 'require Master ClawKey on restart'
-                      : 'persist PIN across browser restarts'}
-                    :
+                    Enter your 6-digit PIN to apply this security preference:
                   </p>
                   <div className="flex gap-2">
                     <input
@@ -839,7 +830,7 @@ export function VaultDashboard({ sessionUser, onLock }: VaultDashboardProps): Re
                     </button>
                     <button
                       type="button"
-                      onClick={() => setPendingRestartToggle(null)}
+                      onClick={() => setPendingPinUpdates(null)}
                       className="px-2.5 py-1.5 rounded-row bg-carapace-floor border border-carapace-border text-xs text-slate-400"
                     >
                       Cancel

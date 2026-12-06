@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useCallback } from 'react';
-import { Shield, Lock, Delete, ArrowRight, Fingerprint } from 'lucide-react';
+import { Shield, Lock, Delete, ArrowRight, Fingerprint, KeyRound, Upload } from 'lucide-react';
 import {
   unwrapSessionWithPin,
   PinLockoutError,
@@ -40,17 +40,27 @@ export function LockScreen({
   onFallbackToMaster,
 }: LockScreenProps): React.JSX.Element {
   const [pin, setPin] = useState('');
+  const [clawKey, setClawKey] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [isUnlocking, setIsUnlocking] = useState(false);
 
+  const requiresClawKey = Boolean(pinConfig?.requireClawKeyWithPin);
+
   const attemptUnlock = useCallback(
-    async (candidatePin: string) => {
+    async (candidatePin: string, candidateClawKey: string) => {
       if (candidatePin.length !== 6 || isUnlocking) return;
+      if (requiresClawKey && !candidateClawKey.trim()) {
+        setError('Enter your Master ClawKey first, then enter your 6-digit PIN.');
+        setPin('');
+        return;
+      }
+
       setIsUnlocking(true);
       setError(null);
       try {
-        await unwrapSessionWithPin(candidatePin);
+        await unwrapSessionWithPin(candidatePin, requiresClawKey ? candidateClawKey : undefined);
         setPin('');
+        setClawKey('');
         onUnlockSuccess();
       } catch (err: unknown) {
         setPin('');
@@ -67,7 +77,7 @@ export function LockScreen({
         setIsUnlocking(false);
       }
     },
-    [isUnlocking, onFallbackToMaster, onUnlockSuccess]
+    [isUnlocking, onFallbackToMaster, onUnlockSuccess, requiresClawKey]
   );
 
   const handleDigit = useCallback(
@@ -78,12 +88,12 @@ export function LockScreen({
         if (prev.length >= 6) return prev;
         const next = prev + digit;
         if (next.length === 6) {
-          void attemptUnlock(next);
+          void attemptUnlock(next, clawKey);
         }
         return next;
       });
     },
-    [attemptUnlock, isUnlocking]
+    [attemptUnlock, clawKey, isUnlocking]
   );
 
   const handleBackspace = useCallback(() => {
@@ -92,8 +102,33 @@ export function LockScreen({
     setPin((prev) => prev.slice(0, -1));
   }, [isUnlocking]);
 
+  const handleIdentityFile = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = (ev) => {
+      try {
+        const json = JSON.parse(String(ev.target?.result || '')) as Record<string, unknown>;
+        const extracted = json.token || json.key || json.secret || json.identityKey;
+        if (typeof extracted === 'string' && extracted.trim()) {
+          setClawKey(extracted.trim());
+          setError(null);
+        } else {
+          setError('Identity file missing access key.');
+        }
+      } catch {
+        setError('Failed to parse identity file.');
+      }
+    };
+    reader.readAsText(file);
+  };
+
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA')) {
+        return;
+      }
       if (/^\d$/.test(e.key)) {
         e.preventDefault();
         handleDigit(e.key);
@@ -131,22 +166,55 @@ export function LockScreen({
         </div>
       </header>
 
-      {/* Center Lock Emblem + Dots + Keypad */}
-      <main className="flex-1 flex flex-col items-center justify-between px-6 pt-3 pb-4">
-        <div className="flex flex-col items-center text-center space-y-2">
-          <div className="w-12 h-12 rounded-2xl bg-carapace-surface border border-claw/40 flex items-center justify-center shadow-[0_0_20px_-4px_rgba(6,182,212,0.35)]">
+      {/* Center Lock Emblem + Optional ClawKey + Dots + Keypad */}
+      <main className="flex-1 flex flex-col items-center justify-between px-6 pt-2 pb-3">
+        <div className="flex flex-col items-center text-center space-y-1.5">
+          <div className="w-11 h-11 rounded-2xl bg-carapace-surface border border-claw/40 flex items-center justify-center shadow-[0_0_20px_-4px_rgba(6,182,212,0.35)]">
             <Lock className="w-5 h-5 text-claw" />
           </div>
           <h1 className="font-heading text-lg font-bold text-white tracking-tight">
             Vault Locked
           </h1>
-          <p className="text-xs text-slate-400 max-w-[240px] leading-relaxed">
-            Session memory zeroized. Enter 6-digit PIN to unlock local cache.
+          <p className="text-[11px] text-slate-400 max-w-[260px] leading-relaxed">
+            {requiresClawKey
+              ? 'Session memory zeroized. Provide Master ClawKey and 6-digit PIN.'
+              : 'Session memory zeroized. Enter 6-digit PIN to unlock local cache.'}
           </p>
         </div>
 
+        {/* Optional 2FA Master ClawKey Field */}
+        {requiresClawKey && (
+          <div className="w-full max-w-[260px] flex items-center gap-1.5">
+            <div className="relative flex-1">
+              <KeyRound className="w-3.5 h-3.5 absolute left-2.5 top-2 text-slate-400" />
+              <input
+                type="password"
+                value={clawKey}
+                onChange={(e) => {
+                  setClawKey(e.target.value);
+                  setError(null);
+                }}
+                placeholder="Master ClawKey (hu-... / lb-...)"
+                className="w-full bg-carapace-surface border border-carapace-border rounded-row pl-8 pr-2.5 py-1.5 text-xs font-mono text-white placeholder-slate-500 focus:outline-none focus:border-claw"
+              />
+            </div>
+            <label
+              title="Upload identity .json"
+              className="p-1.5 rounded-row bg-carapace-surface border border-carapace-border hover:border-claw text-slate-300 cursor-pointer shrink-0"
+            >
+              <input
+                type="file"
+                accept=".json"
+                onChange={handleIdentityFile}
+                className="sr-only"
+              />
+              <Upload className="w-3.5 h-3.5" />
+            </label>
+          </div>
+        )}
+
         {/* 6-Digit Indicator Dots */}
-        <div className="flex flex-col items-center gap-2">
+        <div className="flex flex-col items-center gap-1.5">
           <div className="flex items-center gap-3.5" aria-label={`PIN digits entered: ${pin.length} of 6`}>
             {Array.from({ length: 6 }).map((_, idx) => {
               const filled = idx < pin.length;
@@ -173,14 +241,14 @@ export function LockScreen({
         </div>
 
         {/* 3x4 Tactile Keypad */}
-        <div className="grid grid-cols-3 gap-2.5 w-full max-w-[260px]">
+        <div className="grid grid-cols-3 gap-2 w-full max-w-[260px]">
           {KEYPAD_DIGITS.map((item) => (
             <button
               key={item.digit}
               type="button"
               disabled={isUnlocking}
               onClick={() => handleDigit(item.digit)}
-              className="h-12 rounded-xl bg-carapace-surface border border-carapace-border hover:border-claw/60 hover:bg-carapace-focus active:scale-95 transition-all flex flex-col items-center justify-center disabled:opacity-50"
+              className="h-11 rounded-xl bg-carapace-surface border border-carapace-border hover:border-claw/60 hover:bg-carapace-focus active:scale-95 transition-all flex flex-col items-center justify-center disabled:opacity-50"
             >
               <span className="font-heading text-base font-bold text-white leading-none">
                 {item.digit}
@@ -196,7 +264,7 @@ export function LockScreen({
           {/* Bottom-left biometric placeholder / PIN indicator */}
           <div
             title="WebAuthn Biometrics (Stage 06)"
-            className="h-12 rounded-xl bg-carapace-surface/40 border border-carapace-border/50 flex items-center justify-center text-slate-600"
+            className="h-11 rounded-xl bg-carapace-surface/40 border border-carapace-border/50 flex items-center justify-center text-slate-600"
           >
             <Fingerprint className="w-5 h-5" />
           </div>
@@ -205,7 +273,7 @@ export function LockScreen({
             type="button"
             disabled={isUnlocking}
             onClick={() => handleDigit('0')}
-            className="h-12 rounded-xl bg-carapace-surface border border-carapace-border hover:border-claw/60 hover:bg-carapace-focus active:scale-95 transition-all flex flex-col items-center justify-center disabled:opacity-50"
+            className="h-11 rounded-xl bg-carapace-surface border border-carapace-border hover:border-claw/60 hover:bg-carapace-focus active:scale-95 transition-all flex flex-col items-center justify-center disabled:opacity-50"
           >
             <span className="font-heading text-base font-bold text-white leading-none">0</span>
             <span className="text-[8px] font-mono text-slate-500 mt-0.5">+</span>
@@ -216,7 +284,7 @@ export function LockScreen({
             disabled={isUnlocking || pin.length === 0}
             onClick={handleBackspace}
             aria-label="Backspace"
-            className="h-12 rounded-xl bg-carapace-surface border border-carapace-border hover:border-lobster/60 hover:bg-carapace-focus active:scale-95 transition-all flex items-center justify-center text-slate-300 disabled:opacity-40"
+            className="h-11 rounded-xl bg-carapace-surface border border-carapace-border hover:border-lobster/60 hover:bg-carapace-focus active:scale-95 transition-all flex items-center justify-center text-slate-300 disabled:opacity-40"
           >
             <Delete className="w-4 h-4" />
           </button>
