@@ -17,6 +17,7 @@ import {
   LogOut,
   AlertTriangle,
   Check,
+  ChevronRight,
 } from 'lucide-react';
 import { getSessionKey, destroySessionVault } from '../../../src/crypto/sessionVault';
 import {
@@ -36,6 +37,7 @@ import {
   getSavedEndpointConfig,
 } from '../../../src/services/vaultSyncService';
 import type { DecryptedVaultItem } from '../../../src/types/vault';
+import { ItemDetailView } from './ItemDetailView';
 
 export interface SessionUserInfo {
   uuid: string;
@@ -83,7 +85,7 @@ export function VaultDashboard({ sessionUser, onLock }: VaultDashboardProps): Re
   const [sessionExpired, setSessionExpired] = useState(false);
   const [activeTabUrl, setActiveTabUrl] = useState<string | undefined>(undefined);
   const [revealedItemIds, setRevealedItemIds] = useState<Record<string, boolean>>({});
-  const [expandedItemId, setExpandedItemId] = useState<string | null>(null);
+  const [selectedItemId, setSelectedItemId] = useState<string | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [generatedPassword, setGeneratedPassword] = useState<string>(() => generateCsprngPassword(20));
 
@@ -305,26 +307,54 @@ export function VaultDashboard({ sessionUser, onLock }: VaultDashboardProps): Re
     );
   };
 
+  const selectedItem = useMemo(
+    () => (selectedItemId ? items.find((i) => i.id === selectedItemId) ?? null : null),
+    [items, selectedItemId]
+  );
+
+  if (selectedItem) {
+    return (
+      <ItemDetailView
+        item={selectedItem}
+        isOffline={syncStatus === 'error'}
+        onBack={() => setSelectedItemId(null)}
+        onSaved={performSync}
+      />
+    );
+  }
+
   const renderItemCard = (item: DecryptedVaultItem) => {
     const isRevealed = Boolean(revealedItemIds[item.id]);
-    const isExpanded = expandedItemId === item.id;
 
     return (
       <div
         key={item.id}
-        className="bg-carapace-surface border border-carapace-border rounded-carapace p-2.5 space-y-2 hover:border-[#3D484E] transition-colors"
+        className="bg-carapace-surface border border-carapace-border rounded-carapace p-2.5 space-y-2 hover:border-claw/50 transition-colors"
       >
         <div className="flex items-center justify-between gap-2">
           <button
             type="button"
-            onClick={() => setExpandedItemId(isExpanded ? null : item.id)}
+            onClick={() => setSelectedItemId(item.id)}
             className="flex items-center gap-2.5 min-w-0 flex-1 text-left"
           >
             <div className="w-7 h-7 rounded bg-slate-800/90 border border-slate-700 flex items-center justify-center shrink-0">
               {renderItemIcon(item)}
             </div>
             <div className="min-w-0 flex-1">
-              <h4 className="font-heading font-medium text-xs text-white truncate">{item.title}</h4>
+              <div className="flex items-center gap-1.5">
+                <h4 className="font-heading font-medium text-xs text-white truncate">
+                  {item.title}
+                </h4>
+                {item.linkedAttachments.length > 0 && (
+                  <span
+                    title={`${item.linkedAttachments.length} attachment(s)`}
+                    className="inline-flex items-center gap-0.5 text-[9px] font-mono px-1 py-0.2 rounded bg-carapace-floor border border-carapace-border text-slate-400 shrink-0"
+                  >
+                    <Paperclip className="w-2.5 h-2.5" />
+                    {item.linkedAttachments.length}
+                  </span>
+                )}
+              </div>
               <p className="text-[11px] text-slate-400 font-mono truncate">
                 {item.username || item.url || item.kind}
               </p>
@@ -358,34 +388,21 @@ export function VaultDashboard({ sessionUser, onLock }: VaultDashboardProps): Re
                 </button>
               </>
             )}
+            <button
+              type="button"
+              onClick={() => setSelectedItemId(item.id)}
+              title="Open full view"
+              aria-label={`Open full view for ${item.title}`}
+              className="p-1 rounded-row text-slate-500 hover:text-claw transition-colors"
+            >
+              <ChevronRight className="w-3.5 h-3.5" />
+            </button>
           </div>
         </div>
 
-        {(isRevealed || isExpanded) && (
-          <div className="bg-carapace-floor border border-carapace-border/60 rounded-row px-2.5 py-2 space-y-1.5 font-mono text-[11px]">
-            {item.username && (
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-slate-400 truncate">{item.username}</span>
-                <button
-                  type="button"
-                  onClick={() => handleCopy(item.username, `user-${item.id}`)}
-                  className="text-slate-400 hover:text-white shrink-0"
-                  title="Copy username"
-                >
-                  {copiedId === `user-${item.id}` ? (
-                    <Check className="w-3 h-3 text-reef-emerald" />
-                  ) : (
-                    <Copy className="w-3 h-3" />
-                  )}
-                </button>
-              </div>
-            )}
-            {item.secret && (
-              <div className="text-slate-200 break-all select-all">
-                {isRevealed ? item.secret : '••••••••••••••••'}
-              </div>
-            )}
-            {item.url && <div className="text-[10px] text-claw/80 truncate">{item.url}</div>}
+        {isRevealed && item.secret && (
+          <div className="bg-carapace-floor border border-carapace-border/60 rounded-row px-2.5 py-2 font-mono text-[11px] text-slate-200 break-all select-all">
+            {item.secret}
           </div>
         )}
       </div>

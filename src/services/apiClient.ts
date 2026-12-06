@@ -120,13 +120,13 @@ export interface ApiRequestOptions extends RequestInit {
   skipAutoLockOn401?: boolean;
 }
 
-export async function apiClient<T>(
+async function executeApiFetch(
   protocol: string,
   host: string,
   port: string,
   path: string,
   options: ApiRequestOptions
-): Promise<T> {
+): Promise<Response> {
   const { skipAutoLockOn401, ...fetchOptions } = options;
   const strippedProtocol = protocol.trim().replace(/:\/\/$/, '').replace(/:$/, '');
   const normalizedProtocol = `${strippedProtocol}:`;
@@ -198,6 +198,28 @@ export async function apiClient<T>(
     throw new ApiError(response.status, `API Error ${response.status}: ${errorBody}`);
   }
 
+  return response;
+}
+
+export async function apiClient<T>(
+  protocol: string,
+  host: string,
+  port: string,
+  path: string,
+  options: ApiRequestOptions
+): Promise<T> {
+  const response = await executeApiFetch(protocol, host, port, path, options);
   const json = await response.json();
   return json as T;
+}
+
+export async function apiClientText(
+  protocol: string,
+  host: string,
+  port: string,
+  path: string,
+  options: ApiRequestOptions
+): Promise<string> {
+  const response = await executeApiFetch(protocol, host, port, path, options);
+  return await response.text();
 }

@@ -1,5 +1,5 @@
-import { apiClient } from './apiClient';
-import { decryptShellField, type ShellFieldKey } from '../crypto/aesGcm';
+import { apiClient, apiClientText } from './apiClient';
+import { decryptShellField, encryptShellField, type ShellFieldKey } from '../crypto/aesGcm';
 import {
   createVaultListResponseSchema,
   EncryptedVaultCacheSchema,
@@ -9,6 +9,7 @@ import {
   RawAttachmentSchema,
   type EncryptedVaultCache,
   type DecryptedVaultItem,
+  type LinkedAttachmentRef,
 } from '../types/vault';
 
 const VAULT_CACHE_STORAGE_KEY = 'sg_vault_cache';
@@ -115,6 +116,66 @@ export async function clearVaultCache(): Promise<void> {
   }
 }
 
+function resolveLinkedAttachments(
+  itemId: string,
+  rawAttachments: string | null | undefined,
+  allAttachments: EncryptedVaultCache['attachments']
+): LinkedAttachmentRef[] {
+  const byId = new Map<string, LinkedAttachmentRef>();
+
+  // 1. Match attachments explicitly linked via parent_id
+  for (const att of allAttachments) {
+    if (att.deleted_at || att.archived_at) continue;
+    if (att.parent_id === itemId) {
+      byId.set(att.id, {
+        id: att.id,
+        fileName: att.file_name || att.title || 'Encrypted File',
+        mimeType: att.mime_type || undefined,
+        fileSize: att.size_bytes ?? att.file_size ?? undefined,
+      });
+    }
+  }
+
+  // 2. Match attachments referenced inside item.attachments JSON array
+  if (rawAttachments && rawAttachments.trim()) {
+    try {
+      const parsed: unknown = JSON.parse(rawAttachments);
+      if (Array.isArray(parsed)) {
+        for (const entry of parsed) {
+          if (typeof entry === 'string' && entry.trim()) {
+            const meta = allAttachments.find((a) => a.id === entry && !a.deleted_at && !a.archived_at);
+            if (meta && !byId.has(meta.id)) {
+              byId.set(meta.id, {
+                id: meta.id,
+                fileName: meta.file_name || meta.title || 'Encrypted File',
+                mimeType: meta.mime_type || undefined,
+                fileSize: meta.size_bytes ?? meta.file_size ?? undefined,
+              });
+            } else if (!byId.has(entry)) {
+              byId.set(entry, { id: entry, fileName: entry });
+            }
+          } else if (entry && typeof entry === 'object' && 'id' in entry && typeof entry.id === 'string') {
+            const obj = entry as { id: string; file_name?: string; fileName?: string; mime_type?: string; file_size?: number; size_bytes?: number };
+            const meta = allAttachments.find((a) => a.id === obj.id);
+            if (!byId.has(obj.id)) {
+              byId.set(obj.id, {
+                id: obj.id,
+                fileName: obj.file_name || obj.fileName || meta?.file_name || meta?.title || 'Encrypted File',
+                mimeType: obj.mime_type || meta?.mime_type || undefined,
+                fileSize: obj.size_bytes ?? obj.file_size ?? meta?.size_bytes ?? meta?.file_size ?? undefined,
+              });
+            }
+          }
+        }
+      }
+    } catch {
+      // Ignore malformed attachments JSON
+    }
+  }
+
+  return Array.from(byId.values());
+}
+
 /**
  * Decrypts cached server ciphertext envelopes strictly in volatile memory.
  * Excludes soft-deleted or archived items from the active dashboard view.
@@ -169,6 +230,8 @@ export async function decryptVaultCache(
           tags: parseTags(p.tags),
           notes: p.notes || '',
           customFields,
+          linkedAttachments: resolveLinkedAttachments(p.id, p.attachments, cache.attachments),
+          rawAttachmentsJson: p.attachments || '[]',
           createdAt: p.created_at || '',
           decryptionFailed,
         };
@@ -212,6 +275,8 @@ export async function decryptVaultCache(
           tags: parseTags(n.tags),
           notes: content,
           customFields,
+          linkedAttachments: resolveLinkedAttachments(n.id, n.attachments, cache.attachments),
+          rawAttachmentsJson: n.attachments || '[]',
           createdAt: n.created_at || '',
           decryptionFailed,
         };
@@ -255,6 +320,8 @@ export async function decryptVaultCache(
           tags: parseTags(k.tags),
           notes: '',
           customFields,
+          linkedAttachments: resolveLinkedAttachments(k.id, k.attachments, cache.attachments),
+          rawAttachmentsJson: k.attachments || '[]',
           createdAt: k.created_at || '',
           decryptionFailed,
         };
@@ -263,26 +330,173 @@ export async function decryptVaultCache(
 
   const attachmentItems = cache.attachments
     .filter((a) => !a.deleted_at && !a.archived_at)
-    .map((a): DecryptedVaultItem => ({
-      id: a.id,
-      kind: 'attachment',
-      type: 'attachment',
-      title: a.title || a.file_name || 'Encrypted File',
-      username: a.file_name || a.mime_type || 'Encrypted Attachment',
-      secret: '',
-      totpSecret: '',
-      url: '',
-      uris: [],
-      category: a.category && a.category.toLowerCase() !== 'attachment' ? a.category : '',
-      tags: [],
-      notes: '',
-      customFields: '',
-      fileName: a.file_name || undefined,
-      fileSize: a.file_size ?? undefined,
-      createdAt: a.created_at || '',
-    }));
+    .map((a): DecryptedVaultItem => {
+      const size = a.size_bytes ?? a.file_size ?? undefined;
+      const name = a.file_name || a.title || 'Encrypted File';
+      return {
+        id: a.id,
+        kind: 'attachment',
+        type: 'attachment',
+        title: a.title || name,
+        username: a.file_name || a.mime_type || 'Encrypted Attachment',
+        secret: '',
+        totpSecret: '',
+        url: '',
+        uris: [],
+        category: a.category && a.category.toLowerCase() !== 'attachment' ? a.category : '',
+        tags: [],
+        notes: '',
+        customFields: '',
+        linkedAttachments: [
+          {
+            id: a.id,
+            fileName: name,
+            mimeType: a.mime_type || undefined,
+            fileSize: size,
+          },
+        ],
+        fileName: a.file_name || undefined,
+        fileSize: size,
+        mimeType: a.mime_type || undefined,
+        createdAt: a.created_at || '',
+      };
+    });
 
   return [...decryptedPearls, ...decryptedNotes, ...decryptedKeys, ...attachmentItems];
+}
+
+export async function downloadAndDecryptAttachment(
+  attId: string,
+  shellKey: ShellFieldKey,
+  endpoint: ServerEndpointConfig = getSavedEndpointConfig()
+): Promise<string> {
+  if (!endpoint.host.trim()) {
+    throw new Error('No ShellGuard server host configured.');
+  }
+  const envelope = await apiClientText(
+    endpoint.protocol,
+    endpoint.host,
+    endpoint.port,
+    `/api/attachments/${encodeURIComponent(attId)}/file`,
+    { method: 'GET', skipAutoLockOn401: true }
+  );
+  return await decryptShellField(envelope, shellKey, 'vault_secure_attachments', attId);
+}
+
+export interface UpdateVaultItemPayload {
+  title: string;
+  username: string;
+  secret: string;
+  url: string;
+  notes: string;
+  totpSecret: string;
+  category: string;
+}
+
+export async function updateVaultItemOnServer(
+  item: DecryptedVaultItem,
+  updates: UpdateVaultItemPayload,
+  shellKey: ShellFieldKey,
+  endpoint: ServerEndpointConfig = getSavedEndpointConfig()
+): Promise<void> {
+  if (!endpoint.host.trim()) {
+    throw new Error('No ShellGuard server host configured.');
+  }
+
+  const trimmedTitle = updates.title.trim();
+  if (!trimmedTitle) {
+    throw new Error('Title is required.');
+  }
+
+  if (item.kind === 'note') {
+    const encryptedContent = await encryptShellField(
+      updates.secret || updates.notes,
+      shellKey,
+      'vault_secure_notes',
+      item.id
+    );
+    await apiClient(
+      endpoint.protocol,
+      endpoint.host,
+      endpoint.port,
+      `/api/notes/${encodeURIComponent(item.id)}`,
+      {
+        method: 'PUT',
+        skipAutoLockOn401: true,
+        body: JSON.stringify({
+          title: trimmedTitle,
+          content: encryptedContent,
+          category: updates.category.trim(),
+          tags: item.tags,
+          attachments: item.rawAttachmentsJson || '[]',
+        }),
+      }
+    );
+    return;
+  }
+
+  if (item.kind === 'key') {
+    const encryptedKey = await encryptShellField(
+      updates.secret,
+      shellKey,
+      'vault_ssh_keys',
+      item.id
+    );
+    await apiClient(
+      endpoint.protocol,
+      endpoint.host,
+      endpoint.port,
+      `/api/keys/${encodeURIComponent(item.id)}`,
+      {
+        method: 'PUT',
+        skipAutoLockOn401: true,
+        body: JSON.stringify({
+          title: trimmedTitle,
+          key_value: encryptedKey,
+          username: updates.username.trim(),
+          category: updates.category.trim(),
+          tags: item.tags,
+          attachments: item.rawAttachmentsJson || '[]',
+        }),
+      }
+    );
+    return;
+  }
+
+  if (item.kind === 'login') {
+    const encryptedSecret = await encryptShellField(
+      updates.secret,
+      shellKey,
+      'vault_pearls',
+      item.id
+    );
+    const encryptedTotp = updates.totpSecret.trim()
+      ? await encryptShellField(updates.totpSecret.trim(), shellKey, 'vault_pearls_totp', item.id)
+      : '';
+
+    await apiClient(
+      endpoint.protocol,
+      endpoint.host,
+      endpoint.port,
+      `/api/vault/${encodeURIComponent(item.id)}`,
+      {
+        method: 'PUT',
+        skipAutoLockOn401: true,
+        body: JSON.stringify({
+          title: trimmedTitle,
+          secret: encryptedSecret,
+          username: updates.username.trim(),
+          url: updates.url.trim(),
+          type: item.type || 'password',
+          category: updates.category.trim(),
+          tags: item.tags,
+          notes: updates.notes,
+          totp_secret: encryptedTotp,
+          attachments: item.rawAttachmentsJson || '[]',
+        }),
+      }
+    );
+  }
 }
 
 export async function loadCachedVault(

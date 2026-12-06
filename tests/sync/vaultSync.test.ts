@@ -1,7 +1,13 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { deriveShellCryptionKey } from '../../src/crypto/hkdf';
 import { encryptShellField } from '../../src/crypto/aesGcm';
-import { syncVaultFromServer, loadCachedVault, matchItemsToUrl } from '../../src/services/vaultSyncService';
+import {
+  syncVaultFromServer,
+  loadCachedVault,
+  matchItemsToUrl,
+  downloadAndDecryptAttachment,
+  updateVaultItemOnServer,
+} from '../../src/services/vaultSyncService';
 import * as apiClientModule from '../../src/services/apiClient';
 
 describe('Real-Server Vault Sync Service', () => {
@@ -121,6 +127,7 @@ describe('Real-Server Vault Sync Service', () => {
         tags: [],
         notes: '',
         customFields: '',
+        linkedAttachments: [],
         createdAt: '',
       },
       {
@@ -137,6 +144,7 @@ describe('Real-Server Vault Sync Service', () => {
         tags: [],
         notes: '',
         customFields: '',
+        linkedAttachments: [],
         createdAt: '',
       },
     ];
@@ -171,5 +179,73 @@ describe('Real-Server Vault Sync Service', () => {
     expect(cached).not.toBeNull();
     expect(cached?.items).toHaveLength(1);
     expect(cached?.items[0].secret).toBe('offline-cached-secret');
+  });
+
+  it('downloads and decrypts attachment envelope client-side with vault_secure_attachments AAD', async () => {
+    const shellKey = await deriveShellCryptionKey(masterKey, userUuid);
+    const attEnvelope = await encryptShellField(
+      'data:text/plain;base64,SGVsbG8=',
+      shellKey,
+      'vault_secure_attachments',
+      'att-123'
+    );
+
+    vi.spyOn(apiClientModule, 'apiClientText').mockResolvedValue(attEnvelope);
+
+    const decrypted = await downloadAndDecryptAttachment('att-123', shellKey, {
+      protocol: 'https://',
+      host: 'vault.example.com',
+      port: '443',
+    });
+    expect(decrypted).toBe('data:text/plain;base64,SGVsbG8=');
+  });
+
+  it('encrypts updated secret and dispatches PUT /api/vault/:id on edit save', async () => {
+    const shellKey = await deriveShellCryptionKey(masterKey, userUuid);
+    const apiSpy = vi.spyOn(apiClientModule, 'apiClient').mockResolvedValue({ success: true });
+
+    await updateVaultItemOnServer(
+      {
+        id: 'p-edit',
+        kind: 'login',
+        type: 'password',
+        title: 'Old Title',
+        username: 'old',
+        secret: 'old-pass',
+        totpSecret: '',
+        url: 'https://old.test',
+        uris: ['https://old.test'],
+        category: '',
+        tags: ['infra'],
+        notes: '',
+        customFields: '',
+        linkedAttachments: [],
+        rawAttachmentsJson: '[]',
+        createdAt: '',
+      },
+      {
+        title: 'New Title',
+        username: 'newuser',
+        secret: 'new-pass',
+        url: 'https://new.test',
+        notes: 'updated note',
+        totpSecret: '',
+        category: 'Infra',
+      },
+      shellKey,
+      { protocol: 'https://', host: 'vault.example.com', port: '443' }
+    );
+
+    expect(apiSpy).toHaveBeenCalledWith(
+      'https://',
+      'vault.example.com',
+      '443',
+      '/api/vault/p-edit',
+      expect.objectContaining({ method: 'PUT' })
+    );
+    const sentBody = JSON.parse(String(apiSpy.mock.calls[0][4].body));
+    expect(sentBody.title).toBe('New Title');
+    expect(sentBody.secret).not.toContain('new-pass');
+    expect(JSON.parse(sentBody.secret).aad).toBe('vault_pearls:p-edit');
   });
 });

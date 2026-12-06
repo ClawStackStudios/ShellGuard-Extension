@@ -75,6 +75,9 @@ export const RawAttachmentSchema = z.object({
   file_name: z.string().nullable().optional(),
   mime_type: z.string().nullable().optional(),
   file_size: z.number().nullable().optional(),
+  size_bytes: z.number().nullable().optional(),
+  parent_id: z.string().nullable().optional(),
+  parent_type: z.string().nullable().optional(),
   category: z.string().nullable().optional(),
   created_at: z.string().nullable().optional(),
   deleted_at: z.string().nullable().optional(),
@@ -102,6 +105,13 @@ export type EncryptedVaultCache = z.infer<typeof EncryptedVaultCacheSchema>;
 
 export type VaultItemKind = 'login' | 'note' | 'key' | 'attachment';
 
+export interface LinkedAttachmentRef {
+  id: string;
+  fileName: string;
+  mimeType?: string;
+  fileSize?: number;
+}
+
 export interface DecryptedVaultItem {
   id: string;
   kind: VaultItemKind;
@@ -116,8 +126,11 @@ export interface DecryptedVaultItem {
   tags: string[];
   notes: string;
   customFields: string;
+  linkedAttachments: LinkedAttachmentRef[];
+  rawAttachmentsJson?: string;
   fileName?: string;
   fileSize?: number;
+  mimeType?: string;
   createdAt: string;
   decryptionFailed?: boolean;
 }
