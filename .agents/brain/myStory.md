@@ -338,3 +338,14 @@ I traced both sides of the seam across `ShellGuard-Extension` and the sibling `S
 5. **Note for Stage 03 (Vault Sync)**: Observed that Web's `src/lib/shellCryption.ts` derives its vault key with HKDF info `"clawchives-shellcryption-v1"` and AAD `${table}:${recordId}`, whereas Stage 01 extension crypto uses `ShellGuard-Domain-${namespace}`. Flagged for Stage 03 decryption interoperability verification.
 6. Verified 30/30 Vitest unit tests, `npm run typecheck`, `npm run lint`, and `python3 scripts/audit_docs_drift.py` all green.
 
+### Stage 03: Vault Dashboard & Real Server Sync (`v0.0.0.5` • Build 5)
+PR #20 (`v0.0.0.4`) was squash-merged into `main` (`18986de`), and Milestone #1 (`v0.0.0.5 — Stage 03: Vault Dashboard & Real Server Sync`) was created with Issues #21–#25.
+On branch `feat/stage-03-vault-dashboard-sync`, I implemented:
+1. **ShellCryption v1 Parity (#21)**: Added `deriveShellCryptionKey` (`clawchives-shellcryption-v1`), pure-TS fallback `fallbackDeriveShellCryptionKeyRaw`, and `decryptShellField` (`${table}:${recordId}` AAD) across `src/crypto/{hkdf,webCryptoFallback,aesGcm}.ts`, storing `shellcryption_v1` in `ShellGuardSessionVault` during `login()`.
+2. **Bearer Auth & Boot Guard (#22)**: Added `sg_session_token` Bearer injection and fail-closed `401` `destroySessionVault()` handling in `src/services/apiClient.ts`, plus dual-factor boot verification (`shellcryption_v1` + `sg_session_token`) in `entrypoints/popup/App.tsx`.
+3. **Real-Server Vault Sync (#23)**: Created `src/types/vault.ts` and `src/services/vaultSyncService.ts` querying `/api/vault`, `/api/notes`, `/api/keys`, and `/api/attachments` in parallel, caching strictly ciphertext-only envelopes in `chrome.storage.local`, and decrypting in volatile RAM.
+4. **Zero-Placeholder Dashboard (#24)**: Created `entrypoints/popup/components/VaultDashboard.tsx` purging all hardcoded mock items, adding active-tab URI matching (`AUTOFILL SUGGESTIONS`), live search/kind filters, Eye-beside-Copy, WebCrypto CSPRNG generator, and Lock/Full Logout.
+5. **Docs & Release Alignment (#25)**: Aligned `wire-contracts.md`, `stage-03-vault-dashboard/prompt.md`, `ROADMAP.md`, `meta-prompt-antigravity.md`, and created `RELEASE-v0.0.0.5.md`.
+6. **PIN Lock & Offline Encrypted Cache (#27–#30)**: Implemented `src/crypto/pinVault.ts` (PBKDF2-SHA256 600k iterations + AES-GCM-256 + 3-strike kill switch), `entrypoints/popup/components/LockScreen.tsx` (`Screen 8` 6-digit keypad), tri-state `App.tsx` router, `background.ts` `onStartup` key flush, Settings `Fast Unlock Options` (Unlock with PIN + Require Master ClawKey on Restart toggle), and offline/401-safe cached sync in `VaultDashboard.tsx`.
+
+

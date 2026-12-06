@@ -13,9 +13,9 @@
 
 ```text
 ╔══════════════════════════════════════════════════════════════════════════════════╗
-║  CURRENT RELEASE: v0.0.0.3 (Build 3) Login Gateway & Session State Machine       ║
-║  ACTIVE STAGE:    Stage 02b-HF — Lucide Vector Icon Migration & Hardening        ║
-║  LOCATION:        .agents/skills/project/stages/stage-02b-hotfix-lucide-icons/   ║
+║  CURRENT RELEASE: v0.0.0.4 (Build 4) Login Gateway Vector & API Parity Hotfix    ║
+║  ACTIVE STAGE:    Stage 03 — Vault Dashboard & Real Server Sync (v0.0.0.5)       ║
+║  LOCATION:        .agents/skills/project/stages/stage-03-vault-dashboard/        ║
 ╚══════════════════════════════════════════════════════════════════════════════════╝
 ```
 
@@ -43,17 +43,17 @@ Each stage delivers exactly two tasks: **Task A (Core Logic/Engine)** and **Task
 - [x] **Task B [Screen 1 Carapace Presentation]:** Pixel-perfect implementation of `Screen 1` (`docs/stitch/screen_1_login.html`), segmented mode toggle (`Upload Identity File` vs `Paste ClawKey`), amber LAN pill, telemetry footer badge (`🔒 HKDF-SHA256 • AES-GCM-256 • Axiom 1 Active`), and in-carapace browser certificate approval CTA with zero native dialogs.
 - *Target Release:* `v0.0.0.3` (Build 3) | *Gate:* Visual component test suite, login handshake mock & pre-flight audits.
 
-### ⚪ Stage 02b-HF — Lucide Vector Icon Migration & Typography Hardening
+### 🟢 Stage 02b-HF — Lucide Vector Icon Migration & Typography Hardening
 - **Bound Oracles:** `modules/01-login-gateway/spec.md`, `specs/ui/design-tokens.md`, `specs/network/wire-contracts.md`
-- [ ] **Task A [Lucide Vector Icon Engine Migration]:** Purge Google Material Symbols ligature strings across `LoginGateway.tsx` and entrypoints, migrating 100% of iconography to bundled inline SVG components from `lucide-react` (`ArrowLeft`, `Lock`, `LockOpen`, `Check`, `Shield`, `Upload`, `KeyRound`, `ShieldCheck`, `UploadCloud`, `ExternalLink`, `ShieldAlert`, `Key`) to guarantee 100% offline homelab visual resilience with zero FOUT.
-- [ ] **Task B [Dropzone Layering & Squircle Alignment]:** Wrap the file upload zone in an accessible `<label>` container pairing an `sr-only` native `<input type="file" />` with custom hover/drop styling to prevent browser `"No file chosen"` bleed-through. Center the hero `Shield` emblem inside the 64x64 bioluminescent squircle and align typography font fallbacks.
+- [x] **Task A [Lucide Vector Icon Engine Migration & Login API Parity]:** Purged Google Material Symbols ligatures in favor of `lucide-react` inline SVGs, added MV3 DNR Origin stripping for CORS compatibility, and aligned `/api/auth/token` envelope parsing.
+- [x] **Task B [Dropzone Layering & Squircle Alignment]:** Encapsulated file upload dropzone in an accessible `<label>` + `sr-only` input and centered the hero `Shield` squircle.
 - *Target Release:* `v0.0.0.4` (Build 4) | *Gate:* Sub-second lint, typecheck, unit tests, and SSoT doc drift audit.
 
-### ⚪ Stage 03 — Vault Dashboard & Basic Sync
+### 🟡 Stage 03 — Vault Dashboard & Basic Sync
 - **Bound Oracles:** `modules/02-vault-dashboard/01-active-tab-and-list/spec.md`, `specs/network/wire-contracts.md`, `specs/crypto/encryption-layers.md`
-- [ ] **Task A [Basic Delta Sync & Local Vault Storage]:** Delta sync `/api/sync` on login and tab focus, client-side AES-GCM-256 envelope decryption with AAD check, and encrypted envelope caching in `chrome.storage.local`.
-- [ ] **Task B [Bitwarden Dashboard Carapace]:** Bitwarden-pattern Vault Dashboard (`Screens 2 & 2B`): pinned Carapace Header, search bar with live item count, active-tab matching section (`Matching Logins for <domain>`), credential cards with Favicon, Title, Username, Eye-beside-Copy secret row, and compact `Fill` CTA.
-- *Target Release:* `v0.0.0.5` (Build 5) | *Gate:* Sync reconciliation & active-tab matching unit tests.
+- [x] **Task A [Real-Server Vault Sync & ShellCryption v1 Parity]:** Query `/api/vault`, `/api/notes`, `/api/keys`, and `/api/attachments` with volatile Bearer token injection and 401 auto-lock; bridge `clawchives-shellcryption-v1` HKDF and `${table}:${recordId}` AAD decryption in RAM while caching ciphertext-only envelopes in `chrome.storage.local`.
+- [x] **Task B [Bitwarden Dashboard Carapace]:** Purge all placeholder items and wire `VaultDashboard.tsx` with live sync status pill, search bar (`Search vault (N items)...`), kind filters, active-tab URI matching (`AUTOFILL SUGGESTIONS`), Eye-beside-Copy secret rows, CSPRNG Generator, and Lock/Logout controls.
+- *Target Release:* `v0.0.0.5` (Build 5) | *Gate:* ShellCryption parity, Bearer/401, sync reconciliation & active-tab matching unit tests.
 
 ### ⚪ Stage 04 — Settings Hub (Base Carapace Navigation)
 - **Bound Oracles:** `modules/06-settings/00-settings-hub/spec.md`, `specs/ui/design-tokens.md`

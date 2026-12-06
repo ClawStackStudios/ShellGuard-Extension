@@ -40,6 +40,7 @@ describe('Auth Service Login Orchestrator', () => {
     });
 
     expect(saveSessionKeyMock).toHaveBeenCalledWith('vault_pearls', expect.anything());
+    expect(saveSessionKeyMock).toHaveBeenCalledWith('shellcryption_v1', expect.anything());
     expect(result.success).toBe(true);
     expect(result.data.token).toBe('api-token-123');
     expect(result.data.user?.uuid).toBe('550e8400-e29b-41d4-a716-446655440000');

@@ -84,6 +84,8 @@ export async function destroySessionVault(): Promise<void> {
         'sg_session_type',
         'sg_session_expires_at',
         'sg_session_user',
+        'sg_session_key_hash',
+        'sg_session_secret_envelope',
       ]);
     } catch {
       // Proceed to clear IndexedDB even if session storage is unavailable

@@ -1,8 +1,17 @@
 import { validateTransport } from '../utils/transport';
 import { ErrorResponseSchema } from '../types/auth';
+import { destroySessionVault } from '../crypto/sessionVault';
 
 const ORIGIN_STRIP_RULE_ID = 9001;
 let activeOriginRuleFilter: string | null = null;
+let unauthorizedHandler: (() => void) | null = null;
+
+/**
+ * Registers an optional UI callback invoked when any API call receives HTTP 401.
+ */
+export function setUnauthorizedHandler(handler: (() => void) | null): void {
+  unauthorizedHandler = handler;
+}
 
 export class ApiError extends Error {
   status: number;
@@ -28,6 +37,19 @@ export class ApiError extends Error {
  */
 export function resetOriginRuleCache(): void {
   activeOriginRuleFilter = null;
+}
+
+async function getVolatileSessionToken(): Promise<string | null> {
+  if (typeof chrome === 'undefined' || typeof chrome.storage?.session?.get !== 'function') {
+    return null;
+  }
+  try {
+    const result = await chrome.storage.session.get('sg_session_token');
+    const token = result?.sg_session_token;
+    return typeof token === 'string' && token.length > 0 ? token : null;
+  } catch {
+    return null;
+  }
 }
 
 /**
@@ -94,13 +116,18 @@ async function ensureExtensionOriginRule(targetUrl: string, pathPart: string): P
   }
 }
 
-export async function apiClient<T>(
+export interface ApiRequestOptions extends RequestInit {
+  skipAutoLockOn401?: boolean;
+}
+
+async function executeApiFetch(
   protocol: string,
   host: string,
   port: string,
   path: string,
-  options: RequestInit
-): Promise<T> {
+  options: ApiRequestOptions
+): Promise<Response> {
+  const { skipAutoLockOn401, ...fetchOptions } = options;
   const strippedProtocol = protocol.trim().replace(/:\/\/$/, '').replace(/:$/, '');
   const normalizedProtocol = `${strippedProtocol}:`;
 
@@ -134,15 +161,26 @@ export async function apiClient<T>(
 
   await ensureExtensionOriginRule(url, pathPart);
 
+  const sessionToken = await getVolatileSessionToken();
   const response = await fetch(url, {
-    ...options,
+    ...fetchOptions,
     headers: {
       'Content-Type': 'application/json',
-      ...options.headers,
+      ...(sessionToken ? { Authorization: `Bearer ${sessionToken}` } : {}),
+      ...fetchOptions.headers,
     },
   });
 
   if (!response.ok) {
+    if (response.status === 401 && !skipAutoLockOn401) {
+      try {
+        await destroySessionVault();
+      } catch {
+        // Proceed to throw ApiError even if IDB cleanup fails
+      }
+      unauthorizedHandler?.();
+    }
+
     const errorBody = await response.text();
     try {
       const parsedJson: unknown = JSON.parse(errorBody);
@@ -160,6 +198,28 @@ export async function apiClient<T>(
     throw new ApiError(response.status, `API Error ${response.status}: ${errorBody}`);
   }
 
+  return response;
+}
+
+export async function apiClient<T>(
+  protocol: string,
+  host: string,
+  port: string,
+  path: string,
+  options: ApiRequestOptions
+): Promise<T> {
+  const response = await executeApiFetch(protocol, host, port, path, options);
   const json = await response.json();
   return json as T;
+}
+
+export async function apiClientText(
+  protocol: string,
+  host: string,
+  port: string,
+  path: string,
+  options: ApiRequestOptions
+): Promise<string> {
+  const response = await executeApiFetch(protocol, host, port, path, options);
+  return await response.text();
 }
