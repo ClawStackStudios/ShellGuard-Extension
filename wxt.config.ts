@@ -22,6 +22,7 @@ export default defineConfig({
       'scripting',
       'alarms',
       'offscreen',
+      'clipboardWrite',
       'sidePanel',
       'favicon',
       'contextMenus',
